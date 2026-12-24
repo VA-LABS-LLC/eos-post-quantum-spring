@@ -6,6 +6,8 @@ add_executable( test_fc
         crypto/test_k1_recover.cpp
         crypto/test_modular_arithmetic.cpp
         crypto/test_webauthn.cpp
+        crypto/test_pq_keys.cpp
+        crypto/test_pq_vectors.cpp
         io/test_cfile.cpp
         io/test_json.cpp
         io/test_random_access_file.cpp
@@ -18,11 +20,15 @@ add_executable( test_fc
         variant/test_variant_dynamic_bitset.cpp
         variant_estimated_size/test_variant_estimated_size.cpp
         test_base64.cpp
+        test_base58.cpp
         test_escape_str.cpp
         test_bls.cpp
         test_ordered_diff.cpp
         main.cpp
         )
 target_link_libraries( test_fc fc Boost::included_unit_test_framework)
+target_compile_definitions( test_fc PRIVATE
+        PQ_VECTOR_DIR="${CMAKE_CURRENT_SOURCE_DIR}/crypto/vectors"
+        BSSL_VECTOR_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../libraries/boringssl/bssl" )
 
 add_test(NAME test_fc COMMAND test_fc WORKING_DIRECTORY ${CMAKE_BINARY_DIR})

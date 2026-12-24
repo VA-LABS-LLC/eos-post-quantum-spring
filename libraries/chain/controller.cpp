@@ -4,6 +4,7 @@
 #include <eosio/chain/block_log.hpp>
 #include <eosio/chain/fork_database.hpp>
 #include <eosio/chain/exceptions.hpp>
+#include <eosio/chain/key_types.hpp>
 
 #include <eosio/chain/account_object.hpp>
 #include <eosio/chain/code_object.hpp>
@@ -1368,6 +1369,12 @@ struct controller_impl {
       set_activation_handler<builtin_protocol_feature_t::bls_primitives>();
       set_activation_handler<builtin_protocol_feature_t::disable_deferred_trxs_stage_2>();
       set_activation_handler<builtin_protocol_feature_t::savanna>();
+      set_activation_handler<builtin_protocol_feature_t::pq_keys>();
+      set_activation_handler<builtin_protocol_feature_t::pq_fndsa_prestandard>();
+      set_activation_handler<builtin_protocol_feature_t::pq_mldsa44>();
+      set_activation_handler<builtin_protocol_feature_t::pq_mldsa87>();
+      set_activation_handler<builtin_protocol_feature_t::pq_candidates>();
+      set_activation_handler<builtin_protocol_feature_t::pq_fndsa_verify>();
 
       irreversible_block.connect([this](const block_signal_params& t) {
          const auto& [ block, id] = t;
@@ -5004,6 +5011,10 @@ struct controller_impl {
       my_finalizers.set_keys(finalizer_keys);
    }
 
+   void set_node_finalizer_pq_keys(const std::multimap<std::string, std::string>& finalizer_pq_keys) {
+      my_finalizers.set_pq_keys(finalizer_pq_keys);
+   }
+
    bool irreversible_mode() const { return read_mode == db_read_mode::IRREVERSIBLE; }
 
    bool light_validation_allowed() const {
@@ -5320,6 +5331,69 @@ void controller::preactivate_feature( const digest_type& feature_digest, bool is
    my->db.modify( pso, [&]( auto& ps ) {
       ps.preactivated_protocol_features.emplace_back(feature_digest);
    } );
+}
+
+bool controller::classic_keys_disabled_or_preactivated()const {
+   if( is_builtin_activated( builtin_protocol_feature_t::disable_classic_keys_stage_2 ) )
+      return true;
+   const auto digest = get_protocol_feature_manager().get_builtin_digest( builtin_protocol_feature_t::disable_classic_keys_stage_2 );
+   const auto& preactivated = my->db.get<protocol_state_object>().preactivated_protocol_features;
+   return digest && std::find( preactivated.begin(), preactivated.end(), *digest ) != preactivated.end();
+}
+
+void controller::assert_classic_keys_not_needed( const transaction_context& trx_context )const {
+   auto check_producers = []( const std::vector<producer_authority>& producers, const char* what ) {
+      for( const auto& p : producers ) {
+         std::visit( [&]( const auto& a ) {
+            for( const auto& k : a.keys ) {
+               EOS_ASSERT( is_pq_key_type(k.key.which()), protocol_feature_exception,
+                           "DISABLE_CLASSIC_KEYS_STAGE_2 needs post-quantum block signing keys: producer ${p} in the ${what} schedule has ${k}",
+                           ("p", p.producer_name)("what", what)("k", k.key) );
+            }
+         }, p.authority );
+      }
+   };
+   auto check_finalizers = []( const finalizer_policy& policy, const char* what ) {
+      EOS_ASSERT( policy.requires_pq(), protocol_feature_exception,
+                  "DISABLE_CLASSIC_KEYS_STAGE_2 needs post-quantum finalizer keys: the ${what} finalizer policy names none", ("what", what) );
+   };
+   auto check_proposed = [&]( const trx_block_context& c ) {
+      if( c.proposed_schedule_block_num )
+         check_producers( c.proposed_schedule.producers, "proposed" );
+      if( c.proposed_fin_pol_block_num )
+         check_finalizers( c.proposed_fin_pol, "proposed" );
+   };
+
+   EOS_ASSERT( my->pending && std::holds_alternative<building_block>(my->pending->_block_stage), protocol_feature_exception,
+               "no block is being built" );
+   auto& bb = std::get<building_block>(my->pending->_block_stage);
+   bb.apply<void>(
+      []( building_block::building_block_legacy& ) {
+         EOS_THROW( protocol_feature_exception, "DISABLE_CLASSIC_KEYS_STAGE_2 needs Savanna consensus" );
+      },
+      [&]( building_block::building_block_if& b ) {
+         check_producers( b.parent.active_proposer_policy->proposer_schedule.producers, "active" );
+         check_producers( b.active_proposer_policy->proposer_schedule.producers, "active" );
+         if( b.parent.latest_pending_proposer_policy )
+            check_producers( b.parent.latest_pending_proposer_policy->proposer_schedule.producers, "pending" );
+         if( b.parent.latest_proposed_proposer_policy )
+            check_producers( b.parent.latest_proposed_proposer_policy->proposer_schedule.producers, "proposed" );
+
+         check_finalizers( *b.parent.active_finalizer_policy, "active" );
+         if( b.parent.pending_finalizer_policy )
+            check_finalizers( *b.parent.pending_finalizer_policy->second, "pending" );
+         for( const auto& p : b.parent.proposed_finalizer_policies )
+            check_finalizers( *p.second, "proposed" );
+
+         check_proposed( b.trx_blk_context ); // by an earlier transaction of this block
+      });
+   check_proposed( trx_context.proposals() ); // by an earlier action of this transaction
+
+   const permission_level system_active{chain::config::system_account_name, chain::config::active_name};
+   EOS_ASSERT( get_authorization_manager().can_be_satisfied_with_pq_keys( system_active, [&]() { trx_context.checktime(); } ),
+               protocol_feature_exception,
+               "DISABLE_CLASSIC_KEYS_STAGE_2 needs ${a} to be usable with post-quantum keys alone, or nobody could act for the chain",
+               ("a", system_active) );
 }
 
 vector<digest_type> controller::get_preactivated_protocol_features()const {
@@ -5808,6 +5882,15 @@ finalizer_policy_ptr controller::head_pending_finalizer_policy()const {
    });
 }
 
+vector<finalizer_policy_ptr> controller::head_proposed_finalizer_policies()const {
+   return block_handle_accessor::apply_s<vector<finalizer_policy_ptr>>(my->chain_head, [](const auto& head) {
+      vector<finalizer_policy_ptr> r;
+      for (const auto& p : head->proposed_finalizer_policies)
+         r.push_back(p.second);
+      return r;
+   });
+}
+
 qc_vote_metrics_t controller::vote_metrics(const block_id_type& id, const qc_t& qc) const {
    return my->vote_metrics(id, qc);
 }
@@ -6232,6 +6315,10 @@ void controller::set_node_finalizer_keys(const bls_pub_priv_key_map_t& finalizer
    my->set_node_finalizer_keys(finalizer_keys);
 }
 
+void controller::set_node_finalizer_pq_keys(const std::multimap<std::string, std::string>& finalizer_pq_keys) {
+   my->set_node_finalizer_pq_keys(finalizer_pq_keys);
+}
+
 bool controller::is_node_finalizer_key(const bls_public_key& key) const {
    return my->my_finalizers.contains(key);
 }
@@ -6295,6 +6382,59 @@ template<>
 void controller_impl::on_activation<builtin_protocol_feature_t::webauthn_key>() {
    db.modify( db.get<protocol_state_object>(), [&]( auto& ps ) {
       ps.num_supported_key_types = 3;
+   } );
+}
+
+template<>
+void controller_impl::on_activation<builtin_protocol_feature_t::pq_keys>() {
+   // key/signature variant indices 3 (ML-DSA-65) and 4 (SLH-DSA-SHA2-128s)
+   static_assert(fc::get_index<fc::crypto::public_key::storage_type, fc::crypto::pq::slhdsa128s_public_key>() == 4);
+   db.modify( db.get<protocol_state_object>(), [&]( auto& ps ) {
+      ps.num_supported_key_types = 5;
+   } );
+}
+
+template<>
+void controller_impl::on_activation<builtin_protocol_feature_t::pq_fndsa_prestandard>() {
+   // key/signature variant indices 5 (FN-DSA-512) and 6 (FN-DSA-1024); PQ_KEYS (dependency) set 5
+   static_assert(fc::get_index<fc::crypto::public_key::storage_type, fc::crypto::pq::fndsa1024_public_key>() == 6);
+   db.modify( db.get<protocol_state_object>(), [&]( auto& ps ) {
+      ps.num_supported_key_types = 7;
+   } );
+}
+
+template<>
+void controller_impl::on_activation<builtin_protocol_feature_t::pq_mldsa44>() {
+   // key/signature variant index 7 (ML-DSA-44); PQ_FNDSA_PRESTANDARD (dependency) set 7
+   static_assert(fc::get_index<fc::crypto::public_key::storage_type, fc::crypto::pq::mldsa44_public_key>() == 7);
+   db.modify( db.get<protocol_state_object>(), [&]( auto& ps ) {
+      ps.num_supported_key_types = 8;
+   } );
+}
+
+template<>
+void controller_impl::on_activation<builtin_protocol_feature_t::pq_mldsa87>() {
+   // key/signature variant index 8 (ML-DSA-87); PQ_MLDSA44 (dependency) set 8
+   static_assert(fc::get_index<fc::crypto::public_key::storage_type, fc::crypto::pq::mldsa87_public_key>() == 8);
+   db.modify( db.get<protocol_state_object>(), [&]( auto& ps ) {
+      ps.num_supported_key_types = 9;
+   } );
+}
+
+template<>
+void controller_impl::on_activation<builtin_protocol_feature_t::pq_candidates>() {
+   // key/signature variant indices 9 and 10 (MAYO-1, MAYO-2); PQ_MLDSA87 (dependency) set 9
+   static_assert(fc::get_index<fc::crypto::public_key::storage_type, fc::crypto::pq::mayo1_public_key>() == 9);
+   static_assert(std::variant_size_v<fc::crypto::public_key::storage_type> == 11);
+   db.modify( db.get<protocol_state_object>(), [&]( auto& ps ) {
+      ps.num_supported_key_types = 11;
+   } );
+}
+
+template<>
+void controller_impl::on_activation<builtin_protocol_feature_t::pq_fndsa_verify>() {
+   db.modify( db.get<protocol_state_object>(), [&]( auto& ps ) {
+      add_intrinsic_to_whitelist( ps.whitelisted_intrinsics, "fndsa_verify" );
    } );
 }
 

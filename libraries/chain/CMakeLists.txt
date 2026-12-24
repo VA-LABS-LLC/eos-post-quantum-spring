@@ -84,6 +84,7 @@ add_library( eosio_chain
              block_header_state_legacy.cpp
              block_state_legacy.cpp
              finalizer.cpp
+             pq_finalizer_key.cpp
              fork_database.cpp
              qc.cpp
              finality_core.cpp

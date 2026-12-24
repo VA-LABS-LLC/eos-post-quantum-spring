@@ -102,6 +102,8 @@ namespace eosio::chain {
       mutable fc::datastream<fc::cfile> cfile_ds;              // we want to keep the file open for speed
       mutable persist_file_t            persist_file{cfile_ds};// we want to calculate checksum
       finalizer_map_t                   finalizers;            // the active finalizers for this node, loaded at startup, not mutated afterwards
+      // PQ_FINALIZER_KEYS: post-quantum keys of this node's finalizers, by BLS key; loaded at startup, not mutated afterwards
+      std::map<bls_public_key, std::vector<std::pair<pq_fin_public_key, pq_fin_private_key>>> pq_keys;
       fsi_map                           inactive_safety_info;  // loaded at startup, not mutated afterwards
       fsi_t                             default_fsi = fsi_t::unset_fsi(); // default provided at spring startup
       mutable long                      inactive_safety_info_written_pos{0};
@@ -146,8 +148,10 @@ namespace eosio::chain {
             bool in_pending = bsp->pending_finalizer_policy && in_policy(pending_auth, bsp->pending_finalizer_policy->second, f.first);
             if (in_active || in_pending) {
                vote_message_ptr vote_msg = f.second.maybe_vote(f.first, bsp, bsp->strong_digest);
-               if (vote_msg)
+               if (vote_msg) {
+                  add_pq_signature(*vote_msg, bsp, active_auth, pending_auth);
                   votes.push_back(vote_t{std::move(vote_msg), std::move(active_auth), std::move(pending_auth)});
+               }
             }
          }
 
@@ -163,6 +167,14 @@ namespace eosio::chain {
       }
 
       void maybe_update_fsi(const block_state_ptr& bsp, const qc_t& received_qc);
+
+      // PQ_FINALIZER_KEYS: map of BLS public key (string) to post-quantum private keys (PVT_FNDSA512_... and the
+      // other post-quantum forms); called once at startup, after set_keys
+      void set_pq_keys(const std::multimap<std::string, std::string>& finalizer_pq_keys);
+
+      // signs the vote's digest with the post-quantum key a policy gives this finalizer, if any (called with mtx held)
+      void add_pq_signature(vote_message& vote, const block_state_ptr& bsp,
+                            const finalizer_authority_ptr& active_auth, const finalizer_authority_ptr& pending_auth) const;
 
       size_t  size() const { return finalizers.size(); }   // doesn't change, thread safe
       bool    empty() const { return finalizers.empty(); } // doesn't change, thread safe

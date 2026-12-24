@@ -4123,6 +4123,8 @@ namespace eosio {
          break;
       case vote_result_t::duplicate: // do nothing
          break;
+      case vote_result_t::missing_pq_signature: // PQ_FINALIZER_KEYS: a vote without the post-quantum signature a
+         break;                                 // policy needs, e.g. from a peer not yet upgraded: drop, keep the peer
       default:
          assert(false); // should never happen
       }

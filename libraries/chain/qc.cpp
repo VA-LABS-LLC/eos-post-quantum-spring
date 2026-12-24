@@ -121,6 +121,18 @@ void qc_sig_t::verify_vote_format(const finalizer_policy_ptr& fin_policy) const 
                   ("s", weak_votes->size())("n", num_finalizers) );
    }
 
+   // PQ_FINALIZER_KEYS: exactly one post-quantum signature per vote for a policy that names post-quantum keys,
+   // none otherwise
+   if (fin_policy->requires_pq()) {
+      EOS_ASSERT( pq_sigs.size() == num_votes(), invalid_qc,
+                  "qc has ${s} post-quantum signatures for ${v} votes, policy generation ${n}",
+                  ("s", pq_sigs.size())("v", num_votes())("n", fin_policy->generation) );
+   } else {
+      EOS_ASSERT( pq_sigs.empty(), invalid_qc,
+                  "qc has post-quantum signatures for a policy without post-quantum keys, generation ${n}",
+                  ("n", fin_policy->generation) );
+   }
+
    // verify a finalizer cannot vote both strong and weak
    if (strong_votes && weak_votes) {
       for (size_t i=0; i<strong_votes->size(); ++i) {
@@ -206,6 +218,27 @@ void qc_sig_t::verify_signatures(const finalizer_policy_ptr& fin_policy,
    EOS_ASSERT( bls12_381::aggregate_verify(pubkeys, digests, sig.jacobian_montgomery_le()),
                invalid_qc_signature, "qc signature validation failed" );
 
+   // PQ_FINALIZER_KEYS: one post-quantum signature per vote, strong bits then weak bits (count checked by
+   // verify_vote_format)
+   if (fin_policy->requires_pq()) {
+      const std::span<const uint8_t> strong_msg = strong_digest.to_uint8_span();
+      const std::span<const uint8_t> weak_msg{weak_digest};
+      size_t next = 0;
+      auto verify_pq = [&](const vote_bitset_t& bits, std::span<const uint8_t> msg) {
+         for (size_t i = 0; i < std::min(num_finalizers, bits.size()); ++i) {
+            if (!bits[i])
+               continue;
+            EOS_ASSERT( next < pq_sigs.size(), invalid_qc_signature, "qc is missing post-quantum signatures" );
+            EOS_ASSERT( pq_fin_verify(fin_policy->pq_keys[i], msg, pq_sigs[next]), invalid_qc_signature,
+                        "qc post-quantum signature of finalizer ${i} does not verify", ("i", i) );
+            ++next;
+         }
+      };
+      if (strong_votes)
+         verify_pq(*strong_votes, strong_msg);
+      if (weak_votes)
+         verify_pq(*weak_votes, weak_msg);
+   }
 }
 
 bool aggregating_qc_sig_t::has_voted(size_t index) const {
@@ -214,6 +247,7 @@ bool aggregating_qc_sig_t::has_voted(size_t index) const {
 
 void aggregating_qc_sig_t::votes_t::reflector_init() {
    processed = std::vector<bit_processed>(bitset.size());
+   pq_sigs   = std::vector<std::optional<pq_fin_signature>>(bitset.size());
    for (size_t i = 0; i < bitset.size(); ++i) {
       if (bitset[i]) {
          processed[i].value.store(true, std::memory_order_relaxed);
@@ -227,10 +261,21 @@ bool aggregating_qc_sig_t::votes_t::has_voted(size_t index) const {
 }
 
 
-void aggregating_qc_sig_t::votes_t::add_vote(size_t index, const bls_signature& signature) {
+void aggregating_qc_sig_t::votes_t::add_vote(size_t index, const bls_signature& signature, const pq_fin_signature* pq_sig) {
    processed[index].value.store(true, std::memory_order_relaxed);
    bitset.set(index);
    sig.aggregate(signature); // works even if _sig is default initialized (fp2::zero())
+   if (pq_sig)
+      pq_sigs[index] = *pq_sig;
+}
+
+void aggregating_qc_sig_t::votes_t::append_pq_sigs(std::vector<pq_fin_signature>& out) const {
+   for (size_t i = 0; i < bitset.size(); ++i) {
+      if (bitset[i]) {
+         assert(pq_sigs[i]);
+         out.push_back(*pq_sigs[i]);
+      }
+   }
 }
 
 aggregating_qc_sig_t::aggregating_qc_sig_t()
@@ -249,6 +294,19 @@ aggregating_qc_sig_t::aggregating_qc_sig_t(const finalizer_policy_ptr& finalizer
    : aggregating_qc_sig_t(finalizer_policy->finalizers.size(),
                           finalizer_policy->threshold,
                           finalizer_policy->max_weak_sum_before_weak_final()) {
+   requires_pq = finalizer_policy->requires_pq();
+}
+
+void aggregating_qc_sig_t::reset_votes_after_load() {
+   std::lock_guard g(*_mtx);
+   if (!requires_pq)
+      return;
+   const size_t n = strong_votes.bitset.size();
+   strong_votes = votes_t(n);
+   weak_votes   = votes_t(n);
+   strong_sum = 0;
+   weak_sum   = 0;
+   aggregating_state = state_t::unrestricted;
 }
 
 bool aggregating_qc_sig_t::is_quorum_met() const {
@@ -264,8 +322,8 @@ vote_result_t aggregating_qc_sig_t::check_duplicate(size_t index) {
 }
 
 // called by add_vote, already protected by mutex
-vote_result_t aggregating_qc_sig_t::add_strong_vote(size_t index, const bls_signature& sig, uint64_t weight) {
-   strong_votes.add_vote(index, sig);
+vote_result_t aggregating_qc_sig_t::add_strong_vote(size_t index, const bls_signature& sig, const pq_fin_signature* pq_sig, uint64_t weight) {
+   strong_votes.add_vote(index, sig, pq_sig);
    strong_sum += weight;
 
    switch (aggregating_state) {
@@ -292,8 +350,8 @@ vote_result_t aggregating_qc_sig_t::add_strong_vote(size_t index, const bls_sign
 }
 
 // called by add_vote, already protected by mutex
-vote_result_t aggregating_qc_sig_t::add_weak_vote(size_t index, const bls_signature& sig, uint64_t weight) {
-   weak_votes.add_vote(index, sig);
+vote_result_t aggregating_qc_sig_t::add_weak_vote(size_t index, const bls_signature& sig, const pq_fin_signature* pq_sig, uint64_t weight) {
+   weak_votes.add_vote(index, sig, pq_sig);
    weak_sum += weight;
 
    switch (aggregating_state) {
@@ -326,15 +384,19 @@ vote_result_t aggregating_qc_sig_t::add_weak_vote(size_t index, const bls_signat
 // thread safe
 vote_result_t aggregating_qc_sig_t::add_vote(uint32_t connection_id, block_num_type block_num,
                                              bool strong, size_t index,
-                                             const bls_signature& sig, uint64_t weight) {
+                                             const bls_signature& sig, uint64_t weight,
+                                             const pq_fin_signature* pq_sig) {
    std::unique_lock g(*_mtx);
+   assert(!requires_pq || pq_sig); // checked and verified by the caller
+   if (!requires_pq)
+      pq_sig = nullptr;
    state_t pre_state = aggregating_state;
    vote_result_t s = check_duplicate(index);
    if (s == vote_result_t::success) {
       if (strong)
-         s = add_strong_vote(index, sig, weight);
+         s = add_strong_vote(index, sig, pq_sig, weight);
       else
-         s = add_weak_vote(index, sig, weight);
+         s = add_weak_vote(index, sig, pq_sig, weight);
    }
    state_t post_state = aggregating_state;
    g.unlock();
@@ -351,11 +413,17 @@ qc_sig_t aggregating_qc_sig_t::extract_qc_sig_from_aggregating() const {
    if( aggregating_state == state_t::strong ) {
       qc_sig.strong_votes = strong_votes.bitset;
       qc_sig.sig          = strong_votes.sig;
+      if (requires_pq)
+         strong_votes.append_pq_sigs(qc_sig.pq_sigs);
    } else if (is_quorum_met_no_lock()) {
       qc_sig.strong_votes = strong_votes.bitset;
       qc_sig.weak_votes   = weak_votes.bitset;
       qc_sig.sig          = strong_votes.sig;
       qc_sig.sig.aggregate(weak_votes.sig);
+      if (requires_pq) {
+         strong_votes.append_pq_sigs(qc_sig.pq_sigs);
+         weak_votes.append_pq_sigs(qc_sig.pq_sigs);
+      }
    } else
       assert(0); // this should be called only when we have an aggregating_qc_sig_t with a quorum
 
@@ -457,6 +525,26 @@ aggregate_vote_result_t aggregating_qc_t::aggregate_vote(uint32_t connection_id,
       return vote_result_t::success;
    };
 
+   // PQ_FINALIZER_KEYS: a policy that names post-quantum keys needs the vote's post-quantum signature, checked against
+   // the key the policy gives this finalizer
+   const pq_fin_public_key* verified_pq_key = nullptr;
+   auto verify_pq_sig = [&](const pq_fin_public_key& key) -> vote_result_t {
+      if (!vote.pq_sig) {
+         fc_dlog(vote_logger, "connection - ${c} block_num: ${bn}, vote from finalizer ${k}.. has no post-quantum signature",
+                 ("c", connection_id)("bn", block_num)("k", vote.finalizer_key.to_string().substr(8,16)));
+         return vote_result_t::missing_pq_signature;
+      }
+      if (verified_pq_key && *verified_pq_key == key)
+         return vote_result_t::success;
+      if (!pq_fin_verify(key, finalizer_digest, *vote.pq_sig)) {
+         fc_wlog(vote_logger, "connection - ${c} block_num: ${bn} block_id: ${id}, post-quantum signature from finalizer ${k}.. cannot be verified",
+                 ("c", connection_id)("bn", block_num)("id", block_id)("k", vote.finalizer_key.to_string().substr(8,16)));
+         return vote_result_t::invalid_signature;
+      }
+      verified_pq_key = &key;
+      return vote_result_t::success;
+   };
+
    auto add_vote = [&](finalizer_authority_ptr& auth, const finalizer_policy_ptr& finalizer_policy, aggregating_qc_sig_t& agg_qc_sig) -> vote_result_t {
       const auto& finalizers = finalizer_policy->finalizers;
       auto itr = std::ranges::find_if(finalizers, [&](const auto& finalizer) { return finalizer.public_key == vote.finalizer_key; });
@@ -469,13 +557,19 @@ aggregate_vote_result_t aggregating_qc_t::aggregate_vote(uint32_t connection_id,
                     ("c", connection_id)("bn", block_num)("id", block_id)("k", vote.finalizer_key.to_string().substr(8,16)));
             return vote_result_t::duplicate;
          }
+         const bool needs_pq = finalizer_policy->requires_pq();
+         if (needs_pq) {
+            if (vote_result_t ps = verify_pq_sig(finalizer_policy->pq_keys[index]); ps != vote_result_t::success)
+               return ps;
+         }
          if (vote_result_t vs = verify_sig(); vs != vote_result_t::success)
             return vs;
          s = agg_qc_sig.add_vote(connection_id, block_num,
                                  vote.strong,
                                  index,
                                  vote.sig,
-                                 finalizers[index].weight);
+                                 finalizers[index].weight,
+                                 needs_pq ? &*vote.pq_sig : nullptr);
 
       }
       return s;
@@ -616,4 +710,18 @@ qc_vote_metrics_t::fin_auth_set_t aggregating_qc_t::missing_votes(const qc_t& qc
    return not_voted;
 }
 
+} // namespace eosio::chain
+
+namespace eosio::chain {
+void aggregating_qc_t::reflector_init() {
+   // the post-quantum signatures of votes are not in the fork database: see reset_votes_after_load
+   if (active_finalizer_policy) {
+      active_policy_sig.set_requires_pq(active_finalizer_policy->requires_pq());
+      active_policy_sig.reset_votes_after_load();
+   }
+   if (pending_policy_sig && pending_finalizer_policy) {
+      pending_policy_sig->set_requires_pq(pending_finalizer_policy->requires_pq());
+      pending_policy_sig->reset_votes_after_load();
+   }
+}
 } // namespace eosio::chain

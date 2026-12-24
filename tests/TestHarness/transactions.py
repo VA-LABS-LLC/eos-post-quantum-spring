@@ -377,8 +377,8 @@ class Transactions(NodeosQueries):
             for spec in protocolFeature["specification"]:
                 if (spec["name"] == "builtin_feature_codename"):
                     codename = spec["value"]
-                    # Filter out "PREACTIVATE_FEATURE"
-                    if codename != "PREACTIVATE_FEATURE":
+                    # Filter out "PREACTIVATE_FEATURE", and the two that retire the K1 keys the tests use
+                    if codename not in ("PREACTIVATE_FEATURE", "DISABLE_CLASSIC_KEYS_STAGE_1", "DISABLE_CLASSIC_KEYS_STAGE_2"):
                         protocolFeatures[protocolFeature["feature_digest"]] = protocolFeature["dependencies"]
                     break
         return dep(protocolFeatures)

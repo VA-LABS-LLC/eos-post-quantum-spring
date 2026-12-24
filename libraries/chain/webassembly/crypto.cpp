@@ -7,8 +7,10 @@
 #include <fc/crypto/blake2.hpp>
 #include <fc/crypto/sha3.hpp>
 #include <fc/crypto/k1_recover.hpp>
+#include <fc/crypto/elliptic_pq.hpp>
 #include <bn256/bn256.h>
 #include <bls12-381/bls12-381.hpp>
+#include <cstring>
 
 // local helpers
 namespace {
@@ -221,6 +223,43 @@ namespace eosio::chain::webassembly {
 
       std::memcpy( out.data(), res.data(), res.size() );
       return return_code::success;
+   }
+
+   namespace {
+      // fndsa_verify for one parameter set: sig is the raw signature, or SHA-256(pk) followed by it
+      template<typename Alg>
+      bool fndsa_verify_with(span<const char> msg, span<const char> sig, span<const char> pk) {
+         constexpr size_t raw = Alg::params::sig, hint = sizeof(fc::sha256);
+         const char* s = sig.data();
+         if( sig.size() == raw + hint ) {
+            const auto h = fc::sha256::hash( pk.data(), pk.size() );
+            if( std::memcmp( h.data(), sig.data(), hint ) != 0 )
+               return false;
+            s += hint;
+         } else if( sig.size() != raw ) {
+            return false;
+         }
+         typename Alg::public_key_data p;
+         typename Alg::signature_data  sg;
+         std::memcpy( p.data, pk.data(), sizeof(p.data) );
+         std::memcpy( sg.data, s, sizeof(sg.data) );
+         return Alg::verify_message( p, msg.data(), msg.size(), nullptr, 0, sg );
+      }
+   }
+
+   int32_t interface::fndsa_verify( span<const char> msg, span<const char> sig, span<const char> pk ) const {
+      EOS_ASSERT( msg.size() <= config::fndsa_verify_max_message_size, crypto_api_exception,
+                  "fndsa_verify: message of ${n} bytes is longer than ${max}",
+                  ("n", msg.size())("max", config::fndsa_verify_max_message_size) );
+      using fc::crypto::pq::fndsa512;
+      using fc::crypto::pq::fndsa1024;
+      bool valid = false;
+      if( pk.size() == fndsa512::params::vrfy_key )
+         valid = fndsa_verify_with<fndsa512>( msg, sig, pk );
+      else if( pk.size() == fndsa1024::params::vrfy_key )
+         valid = fndsa_verify_with<fndsa1024>( msg, sig, pk );
+      context.trx_context.checktime();
+      return valid ? 1 : 0;
    }
 
    void interface::sha3( span<const char> input, span<char> output, int32_t keccak ) const {

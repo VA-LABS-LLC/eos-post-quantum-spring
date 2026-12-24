@@ -2,6 +2,7 @@
 #include <fc/crypto/elliptic.hpp>
 #include <fc/crypto/elliptic_r1.hpp>
 #include <fc/crypto/elliptic_webauthn.hpp>
+#include <fc/crypto/elliptic_pq.hpp>
 #include <fc/crypto/signature.hpp>
 #include <fc/reflect/reflect.hpp>
 #include <fc/reflect/variant.hpp>
@@ -14,14 +15,29 @@ namespace fc { namespace crypto {
       constexpr const char* public_key_prefix[] = {
          "K1",
          "R1",
-         "WA"
+         "WA",
+         "MLDSA65",
+         "SLHDSA128S",
+         "FNDSA512",
+         "FNDSA1024",
+         "MLDSA44",
+         "MLDSA87",
+         "MAYO1",
+         "MAYO2"
       };
    };
 
    class public_key
    {
       public:
-         using storage_type = std::variant<ecc::public_key_shim, r1::public_key_shim, webauthn::public_key>;
+         using storage_type = std::variant<ecc::public_key_shim, r1::public_key_shim, webauthn::public_key,
+                                           pq::mldsa65_public_key, pq::slhdsa128s_public_key,
+                                           pq::fndsa512_public_key, pq::fndsa1024_public_key,
+                                           pq::mldsa44_public_key, pq::mldsa87_public_key,
+                                           pq::mayo1_public_key, pq::mayo2_public_key>;
+         // the post-quantum alternatives must not make the variant larger than WebAuthn already does
+         static_assert(sizeof(pq::mldsa65_public_key) <= sizeof(webauthn::public_key));
+         static_assert(sizeof(pq::slhdsa128s_public_key) <= sizeof(webauthn::public_key));
 
          public_key() = default;
          public_key( public_key&& ) = default;

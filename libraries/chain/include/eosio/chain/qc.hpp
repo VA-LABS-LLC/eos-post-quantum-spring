@@ -9,6 +9,7 @@
 #include <fc/crypto/bls_public_key.hpp>
 #include <fc/crypto/bls_signature.hpp>
 #include <fc/bitutil.hpp>
+#include <fc/variant_dynamic_bitset.hpp>
 #include <array>
 #include <map>
 #include <memory>
@@ -47,7 +48,8 @@ namespace eosio::chain {
       unknown_public_key,    // public key is invalid, indicates invalid vote
       invalid_signature,     // signature is invalid, indicates invalid vote
       unknown_block,         // block not available, possibly less than LIB, or too far in the future
-      max_exceeded           // received too many votes for a connection
+      max_exceeded,          // received too many votes for a connection
+      missing_pq_signature   // PQ_FINALIZER_KEYS: the policy needs a post-quantum signature the vote lacks; dropped
    };
 
    enum class vote_status_t {
@@ -66,6 +68,9 @@ namespace eosio::chain {
       std::optional<vote_bitset_t> strong_votes;
       std::optional<vote_bitset_t> weak_votes;
       bls_aggregate_signature      sig;
+      // PQ_FINALIZER_KEYS: for a policy that names post-quantum keys, one signature per set bit, the strong bits in
+      // index order then the weak bits in index order; empty otherwise
+      std::vector<pq_fin_signature> pq_sigs;
 
       bool is_weak()   const { return !!weak_votes; }
       bool is_strong() const { return !weak_votes; }
@@ -82,6 +87,10 @@ namespace eosio::chain {
       // weak_votes are is the same as the one indicated by other_vote_index
       // in `other` signature's strong_votes or weak_votes
       bool vote_same_at(const qc_sig_t& other, uint32_t my_vote_index, uint32_t other_vote_index) const;
+
+      size_t num_votes() const {
+         return (strong_votes ? strong_votes->count() : 0) + (weak_votes ? weak_votes->count() : 0);
+      }
    };
 
    struct qc_t {
@@ -139,17 +148,23 @@ namespace eosio::chain {
          vote_bitset_t                  bitset;
          bls_aggregate_signature        sig;
          std::vector<bit_processed>     processed; // avoid locking mutex for bitset duplicate check
+         // PQ_FINALIZER_KEYS: the post-quantum signature of each vote, by index (not persisted in the fork database)
+         std::vector<std::optional<pq_fin_signature>> pq_sigs;
 
          void reflector_init();
       public:
          explicit votes_t(size_t num_finalizers)
             : bitset(num_finalizers)
-            , processed(num_finalizers) {}
+            , processed(num_finalizers)
+            , pq_sigs(num_finalizers) {}
 
          // thread safe
          bool has_voted(size_t index) const;
 
-         void add_vote(size_t index, const bls_signature& sig);
+         void add_vote(size_t index, const bls_signature& sig, const pq_fin_signature* pq_sig);
+
+         // appends the post-quantum signatures of the set bits, in index order
+         void append_pq_sigs(std::vector<pq_fin_signature>& out) const;
 
          template<class CB>
          void visit_bitset(const CB& cb) const {
@@ -174,7 +189,13 @@ namespace eosio::chain {
                              bool strong,
                              size_t index,
                              const bls_signature& sig,
-                             uint64_t weight);
+                             uint64_t weight,
+                             const pq_fin_signature* pq_sig = nullptr); // required when the policy names post-quantum keys
+
+      // PQ_FINALIZER_KEYS: the fork database does not keep the post-quantum signatures of votes; after loading it, a
+      // policy that needs them starts its vote aggregation again (a QC received in a block is kept)
+      void set_requires_pq(bool r) { requires_pq = r; }
+      void reset_votes_after_load();
 
       bool has_voted(size_t index) const;
 
@@ -208,9 +229,10 @@ namespace eosio::chain {
       // called with mutex held
       vote_result_t check_duplicate(size_t index);
       // called by add_vote, already protected by mutex
-      vote_result_t add_strong_vote(size_t index, const bls_signature& sig, uint64_t weight);
+      vote_result_t add_strong_vote(size_t index, const bls_signature& sig, const pq_fin_signature* pq_sig, uint64_t weight);
       // called by add_vote, already protected by mutex
-      vote_result_t add_weak_vote(size_t index, const bls_signature& sig, uint64_t weight);
+      vote_result_t add_weak_vote(size_t index, const bls_signature& sig, const pq_fin_signature* pq_sig, uint64_t weight);
+      bool requires_pq{false}; // not persisted; set from the policy at construction and after loading
 
       bool is_quorum_met_no_lock() const;
       qc_sig_t extract_qc_sig_from_aggregating() const;
@@ -241,7 +263,7 @@ namespace eosio::chain {
    /**
     * All public methods are thread-safe, pending_policy_sig optionally set at construction time.
     */
-   class aggregating_qc_t {
+   class aggregating_qc_t : public fc::reflect_init {
    public:
       aggregating_qc_t(const finalizer_policy_ptr& active_finalizer_policy,
                        const finalizer_policy_ptr& pending_finalizer_policy)
@@ -271,6 +293,8 @@ namespace eosio::chain {
       vote_status_t has_voted(const bls_public_key& key) const;
       bool is_quorum_met() const;
 
+      void reflector_init(); // after loading from the fork database
+
    private:
       friend struct fc::reflector<aggregating_qc_t>;
       finalizer_policy_ptr                active_finalizer_policy;  // not modified after construction
@@ -282,10 +306,82 @@ namespace eosio::chain {
 } //eosio::chain
 
 
-FC_REFLECT_ENUM(eosio::chain::vote_result_t, (success)(duplicate)(unknown_public_key)(invalid_signature)(unknown_block)(max_exceeded))
-FC_REFLECT(eosio::chain::qc_sig_t, (strong_votes)(weak_votes)(sig));
+FC_REFLECT_ENUM(eosio::chain::vote_result_t, (success)(duplicate)(unknown_public_key)(invalid_signature)(unknown_block)(max_exceeded)(missing_pq_signature))
 FC_REFLECT(eosio::chain::aggregating_qc_sig_t, (received_qc_sig)(quorum)(max_weak_sum_before_weak_final)(aggregating_state)(strong_sum)(weak_sum)(weak_votes)(strong_votes));
 FC_REFLECT(eosio::chain::aggregating_qc_t, (active_finalizer_policy)(pending_finalizer_policy)(active_policy_sig)(pending_policy_sig));
 FC_REFLECT_ENUM(eosio::chain::aggregating_qc_sig_t::state_t, (unrestricted)(restricted)(weak_achieved)(weak_final)(strong));
 FC_REFLECT(eosio::chain::aggregating_qc_sig_t::votes_t, (bitset)(sig));
 FC_REFLECT(eosio::chain::qc_t, (block_num)(active_policy_sig)(pending_policy_sig));
+
+// qc_sig_t is not FC_REFLECTed: without post-quantum signatures it keeps its earlier bytes. With them, bit 1 of the
+// byte that says whether strong_votes is present is set, and the signatures follow the BLS signature.
+namespace eosio::chain {
+   constexpr uint8_t qc_sig_pq_flag = 0x02;
+
+   template<typename Stream>
+   Stream& operator<<(Stream& s, const qc_sig_t& q) {
+      const uint8_t b = (q.strong_votes ? 1 : 0) | (q.pq_sigs.empty() ? 0 : qc_sig_pq_flag);
+      fc::raw::pack(s, b);
+      if (q.strong_votes)
+         fc::raw::pack(s, *q.strong_votes);
+      fc::raw::pack(s, q.weak_votes);
+      fc::raw::pack(s, q.sig);
+      if (!q.pq_sigs.empty())
+         fc::raw::pack(s, q.pq_sigs);
+      return s;
+   }
+   template<typename Stream>
+   Stream& operator>>(Stream& s, qc_sig_t& q) {
+      uint8_t b = 0;
+      fc::raw::unpack(s, b);
+      FC_ASSERT((b & ~(1 | qc_sig_pq_flag)) == 0, "malformed qc signature");
+      q.strong_votes.reset();
+      if (b & 1) {
+         vote_bitset_t bs;
+         fc::raw::unpack(s, bs);
+         q.strong_votes = std::move(bs);
+      }
+      fc::raw::unpack(s, q.weak_votes);
+      fc::raw::unpack(s, q.sig);
+      q.pq_sigs.clear();
+      if (b & qc_sig_pq_flag) {
+         fc::raw::unpack(s, q.pq_sigs);
+         FC_ASSERT(!q.pq_sigs.empty(), "qc signature marked as post-quantum has no post-quantum signatures");
+      }
+      return s;
+   }
+} // namespace eosio::chain
+
+// found by ADL from fc's variant templates
+namespace eosio::chain {
+   inline void to_variant(const qc_sig_t& q, fc::variant& v) {
+      // the bitsets by hand: fc's optional<T> template cannot see the dynamic_bitset overloads
+      fc::variant sv, wv;
+      if (q.strong_votes)
+         fc::to_variant(*q.strong_votes, sv);
+      if (q.weak_votes)
+         fc::to_variant(*q.weak_votes, wv);
+      fc::mutable_variant_object mvo;
+      mvo("strong_votes", std::move(sv))("weak_votes", std::move(wv))("sig", q.sig);
+      if (!q.pq_sigs.empty())
+         mvo("pq_sigs", q.pq_sigs);
+      v = std::move(mvo);
+   }
+   inline void from_variant(const fc::variant& v, qc_sig_t& q) {
+      const auto& o = v.get_object();
+      auto bits = [&](const char* name, std::optional<vote_bitset_t>& out) {
+         out.reset();
+         if (auto itr = o.find(name); itr != o.end() && !itr->value().is_null()) {
+            vote_bitset_t b;
+            fc::from_variant(itr->value(), b);
+            out = std::move(b);
+         }
+      };
+      bits("strong_votes", q.strong_votes);
+      bits("weak_votes", q.weak_votes);
+      fc::from_variant(o["sig"], q.sig);
+      q.pq_sigs.clear();
+      if (auto itr = o.find("pq_sigs"); itr != o.end())
+         fc::from_variant(itr->value(), q.pq_sigs);
+   }
+} // namespace eosio::chain

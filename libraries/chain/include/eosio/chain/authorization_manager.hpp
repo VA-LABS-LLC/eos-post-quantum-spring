@@ -118,9 +118,16 @@ namespace eosio { namespace chain {
 
          static std::function<void()> _noop_checktime;
 
+         /// Whether the permission can be satisfied, without delay, by post-quantum keys alone. Looks through the
+         /// permissions it refers to.
+         bool can_be_satisfied_with_pq_keys( const permission_level& level, const std::function<void()>& checktime )const;
+
       private:
          const controller&    _control;
          chainbase::database& _db;
+
+         /// Throws disabled_signature_type if DISABLE_CLASSIC_KEYS_STAGE_2 is active and a key is not post-quantum
+         void             check_no_disabled_keys( const flat_set<public_key_type>& provided_keys )const;
 
          void             check_updateauth_authorization( const updateauth& update, const vector<permission_level>& auths )const;
          void             check_deleteauth_authorization( const deleteauth& del, const vector<permission_level>& auths )const;

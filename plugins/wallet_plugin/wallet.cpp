@@ -178,6 +178,22 @@ public:
          priv_key = fc::crypto::private_key::generate<fc::ecc::private_key_shim>();
       else if(key_type == "R1")
          priv_key = fc::crypto::private_key::generate<fc::crypto::r1::private_key_shim>();
+      else if(key_type == "MLDSA65")
+         priv_key = fc::crypto::private_key::generate<fc::crypto::pq::mldsa65_private_key>();
+      else if(key_type == "SLHDSA128S")
+         priv_key = fc::crypto::private_key::generate<fc::crypto::pq::slhdsa128s_private_key>();
+      else if(key_type == "FNDSA512")
+         priv_key = fc::crypto::private_key::generate<fc::crypto::pq::fndsa512_private_key>();
+      else if(key_type == "FNDSA1024")
+         priv_key = fc::crypto::private_key::generate<fc::crypto::pq::fndsa1024_private_key>();
+      else if(key_type == "MLDSA44")
+         priv_key = fc::crypto::private_key::generate<fc::crypto::pq::mldsa44_private_key>();
+      else if(key_type == "MLDSA87")
+         priv_key = fc::crypto::private_key::generate<fc::crypto::pq::mldsa87_private_key>();
+      else if(key_type == "MAYO1")
+         priv_key = fc::crypto::private_key::generate<fc::crypto::pq::mayo1_private_key>();
+      else if(key_type == "MAYO2")
+         priv_key = fc::crypto::private_key::generate<fc::crypto::pq::mayo2_private_key>();
       else
          EOS_THROW(chain::unsupported_key_type_exception, "Key type \"${kt}\" not supported by software wallet", ("kt", key_type));
 

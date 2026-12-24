@@ -61,6 +61,8 @@ configure_file(${CMAKE_CURRENT_SOURCE_DIR}/ship_streamer_test.py ${CMAKE_CURRENT
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/ship_kill_client_test.py ${CMAKE_CURRENT_BINARY_DIR}/ship_kill_client_test.py COPYONLY)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/bridge_for_fork_test_shape.json ${CMAKE_CURRENT_BINARY_DIR}/bridge_for_fork_test_shape.json COPYONLY)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/lib_advance_test.py ${CMAKE_CURRENT_BINARY_DIR}/lib_advance_test.py COPYONLY)
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/pq_block_keys_multinode_test.py ${CMAKE_CURRENT_BINARY_DIR}/pq_block_keys_multinode_test.py COPYONLY)
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/pq_finalizer_keys_multinode_test.py ${CMAKE_CURRENT_BINARY_DIR}/pq_finalizer_keys_multinode_test.py COPYONLY)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/http_plugin_test.py ${CMAKE_CURRENT_BINARY_DIR}/http_plugin_test.py COPYONLY)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/p2p_high_latency_test.py ${CMAKE_CURRENT_BINARY_DIR}/p2p_high_latency_test.py COPYONLY)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/p2p_multiple_listen_test.py ${CMAKE_CURRENT_BINARY_DIR}/p2p_multiple_listen_test.py COPYONLY)
@@ -288,6 +290,8 @@ add_np_test(NAME cli_test COMMAND tests/cli_test.py)
 
 add_np_test(NAME lib_advance_test COMMAND tests/lib_advance_test.py -v ${UNSHARE})
 add_np_test(NAME lib_advance_if_test COMMAND tests/lib_advance_test.py --activate-if -v ${UNSHARE})
+add_np_test(NAME pq_block_keys_multinode_test COMMAND tests/pq_block_keys_multinode_test.py -v ${UNSHARE})
+add_np_test(NAME pq_finalizer_keys_multinode_test COMMAND tests/pq_finalizer_keys_multinode_test.py -v ${UNSHARE})
 
 add_p_test(NAME spring_util_bls_test COMMAND tests/spring_util_bls_test.py)
 add_p_test(NAME spring_util_snapshot_info_test COMMAND tests/spring_util_snapshot_info_test.py)

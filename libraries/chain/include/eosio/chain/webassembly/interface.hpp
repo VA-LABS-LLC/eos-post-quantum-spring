@@ -1812,6 +1812,29 @@ namespace webassembly {
          int32_t k1_recover( span<const char> signature, span<const char> digest, span<char> pub) const;
 
          /**
+          * Verifies an FN-DSA-512 or FN-DSA-1024 (Falcon, draft FIPS 206) signature, with the pinned c-fn-dsa of
+          * PQ_FNDSA_PRESTANDARD: raw message (no pre-hash), empty context. Behind PQ_FNDSA_VERIFY.
+          *
+          * Import it in a contract as
+          *    __attribute__((eosio_wasm_import))
+          *    int32_t fndsa_verify(const char* msg, uint32_t msg_len, const char* sig, uint32_t sig_len,
+          *                         const char* pk, uint32_t pk_len);
+          *
+          * Behaves as the fndsa_verify file of antelope-host-vectors (draft 1), which the unit tests run.
+          * CPU: metered by time like every host function; checktime runs after the call. Messages are capped at
+          * config::fndsa_verify_max_message_size (64 KiB) so one call cannot run long past the deadline.
+          *
+          * @ingroup crypto
+          * @param msg - the signed message, at most 64 KiB; a longer one aborts the transaction
+          * @param sig - the raw signature (666 or 1280 bytes), or SHA-256(pk) followed by it (698 or 1312 bytes)
+          * @param pk  - the encoded public key: 897 bytes (FN-DSA-512) or 1793 bytes (FN-DSA-1024)
+          *
+          * @return 1 if the signature is valid; 0 if it is not, if a prefixed hash does not match pk, or for any
+          *         other size of sig or pk.
+         */
+         int32_t fndsa_verify( span<const char> msg, span<const char> sig, span<const char> pk ) const;
+
+         /**
           * Host function for G1 addition on the elliptic curve bls12-381
           *
           * @ingroup crypto

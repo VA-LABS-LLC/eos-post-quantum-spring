@@ -672,6 +672,24 @@ extern const char* const state_history_plugin_abi = R"({
                 { "name": "new_finalizer_policy_diff", "type": "finalizer_policy_diff?" },
                 { "name": "new_proposer_policy_diff", "type": "proposer_policy_diff?" }
             ]
+        },
+        {
+            "name": "pq_finalizer_key", "fields": [
+                { "name": "type", "type": "uint8" },
+                { "name": "data", "type": "bytes" }
+            ]
+        },
+        {
+            "name": "finalizer_policy_diff_pq", "base": "finalizer_policy_diff", "fields": [
+                { "name": "pq_keys", "type": "pq_finalizer_key[]" }
+            ]
+        },
+        {
+            "name": "finality_extension_pq", "fields": [
+                { "name": "qc_claim", "type": "qc_claim" },
+                { "name": "new_finalizer_policy_diff", "type": "finalizer_policy_diff_pq?" },
+                { "name": "new_proposer_policy_diff", "type": "proposer_policy_diff?" }
+            ]
         }
     ],
     "types": [

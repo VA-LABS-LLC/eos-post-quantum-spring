@@ -1459,6 +1459,10 @@ namespace eosio::testing {
    std::vector<builtin_protocol_feature_t> base_tester::get_all_builtin_protocol_features() {
       std::vector<builtin_protocol_feature_t> builtins;
       for( const auto& f : builtin_protocol_feature_codenames ) {
+         // not part of "all features": afterwards the keys that tests and contracts use no longer work
+         if( f.first == builtin_protocol_feature_t::disable_classic_keys_stage_1 ||
+             f.first == builtin_protocol_feature_t::disable_classic_keys_stage_2 )
+            continue;
          builtins.push_back( f.first );
       }
 

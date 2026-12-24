@@ -1,3 +1,32 @@
+# Post-quantum signatures for EOS nodes (prototype)
+
+> [!WARNING]
+> **Prototype for testing and discussion. It has had no external audit. Do not use it on a main network or with real
+> assets.** Interfaces, key formats and feature digests can change. FN-DSA here follows a pre-standard version, and MAYO
+> is a candidate, not a standard. Not affiliated with or endorsed by the upstream projects.
+>
+> **测试版，没有经过外部审计。不能用于主网，也不能用于真实资产。**
+
+This branch, `spring`, is [Spring 1.2.2](https://github.com/AntelopeIO/spring) with post-quantum keys for accounts, block signing and finalizer votes (next to BLS), each
+behind its own protocol feature. The other line is on branch `alcor`.
+
+- Key types: FN-DSA-512, FN-DSA-1024, ML-DSA-44, ML-DSA-65, ML-DSA-87, MAYO-1, MAYO-2; SLH-DSA-SHA2-128s for accounts only.
+- Start with [docs/pq_keys.md](docs/pq_keys.md): formats, costs, test results, limits. Votes:
+  [docs/pq_finalizers_design.md](docs/pq_finalizers_design.md). Candidates: [docs/pq_candidates.md](docs/pq_candidates.md).
+- All changes are in one commit on top of the upstream code: `git show spring`.
+- Figures were measured on one shared 6-core x86-64 server, not on a public network.
+
+Repositories of this prototype:
+[node (Spring and Alcor)](https://github.com/VA-LABS-LLC/eos-post-quantum-spring) ·
+[system contracts](https://github.com/VA-LABS-LLC/eos-post-quantum-system-contracts) ·
+[CDT headers](https://github.com/VA-LABS-LLC/eos-post-quantum-cdt) ·
+[abieos](https://github.com/VA-LABS-LLC/eos-post-quantum-abieos) ·
+[wallet](https://github.com/VA-LABS-LLC/eos-post-quantum-wallet)
+
+The upstream README follows.
+
+---
+
 # Spring
 
 1. [Branches](#branches)

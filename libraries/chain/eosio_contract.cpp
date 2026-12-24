@@ -6,6 +6,7 @@
 #include <eosio/chain/apply_context.hpp>
 #include <eosio/chain/transaction.hpp>
 #include <eosio/chain/exceptions.hpp>
+#include <eosio/chain/key_types.hpp>
 #include <eosio/chain/deep_mind.hpp>
 
 #include <eosio/chain/account_object.hpp>
@@ -31,6 +32,13 @@ uint128_t transaction_id_to_sender_id( const transaction_id_type& tid ) {
 }
 
 void validate_authority_precondition( const apply_context& context, const authority& auth ) {
+   if( context.control.is_builtin_activated( builtin_protocol_feature_t::disable_classic_keys_stage_1 ) ) {
+      for( const auto& k : auth.keys ) {
+         EOS_ASSERT( is_pq_key_type(k.key.which()), disabled_key_type,
+                     "only post-quantum keys can be put in an authority since DISABLE_CLASSIC_KEYS_STAGE_1: ${k}", ("k", k.key) );
+      }
+   }
+
    for(const auto& a : auth.accounts) {
       auto* acct = context.db.find<account_object, by_name>(a.permission.actor);
       EOS_ASSERT( acct != nullptr, action_validate_exception,

@@ -14,6 +14,10 @@ namespace fc { namespace crypto {
       size_t operator()(const webauthn::signature& sig) const {
          return sig.get_hash();
       }
+      template<typename Alg>
+      size_t operator()(const pq::signature<Alg>& sig) const {
+         return sig.get_hash();
+      }
    };
 
    static signature::storage_type sig_parse_base58(const std::string& base58str)

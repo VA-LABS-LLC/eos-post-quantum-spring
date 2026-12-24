@@ -213,6 +213,8 @@ namespace eosio { namespace chain {
                                     3010015, "Key type is not a currently activated type" )
       FC_DECLARE_DERIVED_EXCEPTION( unactivated_signature_type,        chain_type_exception,
                                     3010016, "Signature type is not a currently activated type" )
+      FC_DECLARE_DERIVED_EXCEPTION( disabled_key_type,                 chain_type_exception,
+                                    3010017, "Key type is no longer accepted" )
 
 
    FC_DECLARE_DERIVED_EXCEPTION( fork_database_exception, chain_exception,
@@ -413,6 +415,8 @@ namespace eosio { namespace chain {
                                     3090008, "The action is not allowed to be linked with minimum permission" )
       FC_DECLARE_DERIVED_EXCEPTION( invalid_parent_permission,           authorization_exception,
                                     3090009, "The parent permission is invalid" )
+      FC_DECLARE_DERIVED_EXCEPTION( disabled_signature_type,             authorization_exception,
+                                    3090010, "Signature type is no longer accepted" )
 
    FC_DECLARE_DERIVED_EXCEPTION( misc_exception, chain_exception,
                                  3100000, "Miscellaneous exception" )

@@ -3,6 +3,7 @@
 #include <fc/crypto/elliptic.hpp>
 #include <fc/crypto/elliptic_r1.hpp>
 #include <fc/crypto/elliptic_webauthn.hpp>
+#include <fc/crypto/elliptic_pq.hpp>
 #include <fc/reflect/reflect.hpp>
 #include <fc/reflect/variant.hpp>
 
@@ -12,14 +13,29 @@ namespace fc { namespace crypto {
       constexpr const char* signature_prefix[] = {
          "K1",
          "R1",
-         "WA"
+         "WA",
+         "MLDSA65",
+         "SLHDSA128S",
+         "FNDSA512",
+         "FNDSA1024",
+         "MLDSA44",
+         "MLDSA87",
+         "MAYO1",
+         "MAYO2"
       };
    };
 
    class signature
    {
       public:
-         using storage_type = std::variant<ecc::signature_shim, r1::signature_shim, webauthn::signature>;
+         using storage_type = std::variant<ecc::signature_shim, r1::signature_shim, webauthn::signature,
+                                           pq::mldsa65_signature, pq::slhdsa128s_signature,
+                                           pq::fndsa512_signature, pq::fndsa1024_signature,
+                                           pq::mldsa44_signature, pq::mldsa87_signature,
+                                           pq::mayo1_signature, pq::mayo2_signature>;
+         // the post-quantum alternatives must not make the variant larger than WebAuthn already does
+         static_assert(sizeof(pq::mldsa65_signature) <= sizeof(webauthn::signature));
+         static_assert(sizeof(pq::slhdsa128s_signature) <= sizeof(webauthn::signature));
 
          signature() = default;
          signature( signature&& ) = default;
