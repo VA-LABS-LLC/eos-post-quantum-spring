@@ -191,6 +191,13 @@ namespace eosio::chain {
 
          void preactivate_feature( const digest_type& feature_digest, bool is_trx_transient );
 
+         /// Whether DISABLE_CLASSIC_KEYS_STAGE_2 is active or pre-activated: from then on producer schedules and finalizer
+         /// policies must be post-quantum
+         bool classic_keys_disabled_or_preactivated()const;
+
+         /// Throws if the chain could not go on without classic keys; see DISABLE_CLASSIC_KEYS_STAGE_2
+         void assert_classic_keys_not_needed( const transaction_context& trx_context )const;
+
          vector<digest_type> get_preactivated_protocol_features()const;
 
          void validate_protocol_features( const vector<digest_type>& features_to_activate )const;
@@ -334,6 +341,8 @@ namespace eosio::chain {
 
          finalizer_policy_ptr   head_active_finalizer_policy()const; // returns nullptr pre-savanna
          finalizer_policy_ptr   head_pending_finalizer_policy()const; // returns nullptr pre-savanna
+         /// policies proposed up to head that are not pending yet, oldest first; empty pre-savanna
+         vector<finalizer_policy_ptr> head_proposed_finalizer_policies()const;
 
          /// Return the vote metrics for qc.block_num
          /// thread-safe
@@ -509,6 +518,8 @@ namespace eosio::chain {
       void code_block_num_last_used(const digest_type& code_hash, uint8_t vm_type, uint8_t vm_version,
                                     block_num_type first_used_block_num, block_num_type block_num_last_used);
       void set_node_finalizer_keys(const bls_pub_priv_key_map_t& finalizer_keys);
+      // PQ_FINALIZER_KEYS: BLS public key (string) -> post-quantum private key (string); after set_node_finalizer_keys
+      void set_node_finalizer_pq_keys(const std::multimap<std::string, std::string>& finalizer_pq_keys);
 
       // is the bls key a registered finalizer key of this node, thread safe
       bool is_node_finalizer_key(const bls_public_key& key) const;

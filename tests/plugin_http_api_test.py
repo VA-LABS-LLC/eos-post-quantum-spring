@@ -151,6 +151,10 @@ class PluginHttpTest(unittest.TestCase):
            if 'specification' in s and len(s['specification']) > 0 and 'name' in s['specification'][0] and s['specification'][0]['name'] == 'builtin_feature_codename':
               allFeatureCodenames.append(s['specification'][0]['value'])
         self.assertEqual(len(allFeatureDigests), len(allFeatureCodenames))
+        # the test harness leaves these two out: they retire the K1 keys that the harness signs with
+        activated = [(d, n) for d, n in zip(allFeatureDigests, allFeatureCodenames) if n not in ("DISABLE_CLASSIC_KEYS_STAGE_1", "DISABLE_CLASSIC_KEYS_STAGE_2")]
+        allFeatureDigests   = [d for d, n in activated]
+        allFeatureCodenames = [n for d, n in activated]
 
         # Actual expected activated features total
         ACT_FEATURE_CURRENT_EXPECTED_TOTAL = len(allFeatureCodenames)

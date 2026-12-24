@@ -7,9 +7,19 @@
 
 namespace eosio { namespace chain {
 
-// same alternatives and indexes as public_key_type::storage_type; WA keys, of variable size, are stored packed
+// same alternatives and indexes as public_key_type::storage_type; WA keys, of variable size, are stored packed.
+// Post-quantum keys are 32 B in chain state and stay inline: an ML-DSA-65 key is identified by the SHA-256 of
+// its 1952-byte encoding (the signature carries the full key), and an SLH-DSA-SHA2-128s key is 32 B itself.
+// FN-DSA, ML-DSA-44 and ML-DSA-87 keys are identified like ML-DSA-65 keys.
+// The alternatives keep the indices of fc::crypto::public_key::storage_type.
 using shared_public_key_data = std::variant<fc::ecc::public_key_shim, fc::crypto::r1::public_key_shim, shared_string,
-                                            fc::em::public_key_shim, fc::ed::public_key_shim>;
+                                            fc::em::public_key_shim, fc::ed::public_key_shim,
+                                            fc::crypto::pq::mldsa65_public_key, fc::crypto::pq::slhdsa128s_public_key,
+                                            fc::crypto::pq::fndsa512_public_key, fc::crypto::pq::fndsa1024_public_key,
+                                            fc::crypto::pq::mldsa44_public_key, fc::crypto::pq::mldsa87_public_key,
+                                            // candidates, measurement only (PQ_CANDIDATES)
+                                            fc::crypto::pq::mayo1_public_key, fc::crypto::pq::mayo2_public_key>;
+static_assert(std::variant_size_v<shared_public_key_data> == std::variant_size_v<fc::crypto::public_key::storage_type>);
 
 struct shared_public_key {
    explicit shared_public_key( shared_public_key_data&& p ) :
@@ -47,6 +57,24 @@ struct shared_public_key {
          },
          [&](const shared_string& wa) {
             return wa == std::get<shared_string>(rhs.pubkey);
+         },
+         [&](const fc::crypto::pq::mldsa65_public_key& ml) {
+            return ml._data == std::get<fc::crypto::pq::mldsa65_public_key>(rhs.pubkey)._data;
+         },
+         [&](const fc::crypto::pq::slhdsa128s_public_key& slh) {
+            return slh._data == std::get<fc::crypto::pq::slhdsa128s_public_key>(rhs.pubkey)._data;
+         },
+         [&](const fc::crypto::pq::fndsa512_public_key& fn) {
+            return fn._data == std::get<fc::crypto::pq::fndsa512_public_key>(rhs.pubkey)._data;
+         },
+         [&](const fc::crypto::pq::fndsa1024_public_key& fn) {
+            return fn._data == std::get<fc::crypto::pq::fndsa1024_public_key>(rhs.pubkey)._data;
+         },
+         [&](const fc::crypto::pq::mldsa44_public_key& ml) {
+            return ml._data == std::get<fc::crypto::pq::mldsa44_public_key>(rhs.pubkey)._data;
+         },
+         [&](const fc::crypto::pq::mldsa87_public_key& ml) {
+            return ml._data == std::get<fc::crypto::pq::mldsa87_public_key>(rhs.pubkey)._data;
          }
       }, lhs.pubkey);
    }
@@ -64,6 +92,24 @@ struct shared_public_key {
             fc::crypto::webauthn::public_key pub;
             fc::raw::unpack(ds, pub);
             return pub == std::get<fc::crypto::webauthn::public_key>(r._storage);
+         },
+         [&](const fc::crypto::pq::mldsa65_public_key& ml) {
+            return ml._data == std::get<fc::crypto::pq::mldsa65_public_key>(r._storage)._data;
+         },
+         [&](const fc::crypto::pq::slhdsa128s_public_key& slh) {
+            return slh._data == std::get<fc::crypto::pq::slhdsa128s_public_key>(r._storage)._data;
+         },
+         [&](const fc::crypto::pq::fndsa512_public_key& fn) {
+            return fn._data == std::get<fc::crypto::pq::fndsa512_public_key>(r._storage)._data;
+         },
+         [&](const fc::crypto::pq::fndsa1024_public_key& fn) {
+            return fn._data == std::get<fc::crypto::pq::fndsa1024_public_key>(r._storage)._data;
+         },
+         [&](const fc::crypto::pq::mldsa44_public_key& ml) {
+            return ml._data == std::get<fc::crypto::pq::mldsa44_public_key>(r._storage)._data;
+         },
+         [&](const fc::crypto::pq::mldsa87_public_key& ml) {
+            return ml._data == std::get<fc::crypto::pq::mldsa87_public_key>(r._storage)._data;
          }
       }, l.pubkey);
    }

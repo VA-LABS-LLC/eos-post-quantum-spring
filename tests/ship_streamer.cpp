@@ -17,6 +17,38 @@
 
 namespace bpo = boost::program_options;
 
+static std::vector<char> from_hex(const std::string& s) {
+   std::vector<char> r;
+   for(size_t i = 0; i + 1 < s.size(); i += 2)
+      r.push_back(static_cast<char>(std::stoi(s.substr(i, 2), nullptr, 16)));
+   return r;
+}
+
+static std::string decode(const eosio::abi& abi, const std::string& type, const std::vector<char>& bin) {
+   eosio::input_stream in(bin);
+   std::string json = abi.abi_types.at(type).bin_to_json(in);
+   eosio::check(in.pos == in.end, "data left over after decoding " + type);
+   return json;
+}
+
+// The block as JSON, and its finality extension, with the types of the ABI that nodeos sent
+static std::string decode_block(const eosio::abi& abi, const std::string& hex) {
+   const std::string block = decode(abi, "signed_block", from_hex(hex));
+   rapidjson::Document doc;
+   doc.Parse(block.c_str());
+   std::string finality = "null";
+   for(const auto& e : doc["header_extensions"].GetArray()) {
+      if(e["type"].GetUint() != 2) // finality_extension
+         continue;
+      const auto data = from_hex(e["data"].GetString());
+      // qc_claim (5 bytes), whether there is a policy diff, the policy's generation: its top bit says that the policy
+      // has post-quantum keys, and then the diff has one more field
+      const bool pq = data.size() > 9 && data[5] && (data[9] & 0x80);
+      finality = decode(abi, pq ? "finality_extension_pq" : "finality_extension", data);
+   }
+   return "{ \"signed_block\": " + block + ", \"finality_extension\": " + finality + " }";
+}
+
 int main(int argc, char* argv[]) {
    boost::asio::io_context ctx;
    boost::asio::ip::tcp::resolver resolver(ctx);
@@ -33,6 +65,7 @@ int main(int argc, char* argv[]) {
    bool fetch_traces = false;
    bool fetch_deltas = false;
    bool fetch_finality_data = false;
+   bool decode_blocks = false;
 
    cli.add_options()
       ("help,h", bpo::bool_switch(&help)->default_value(false), "Print this help message and exit.")
@@ -44,6 +77,7 @@ int main(int argc, char* argv[]) {
       ("fetch-traces", bpo::bool_switch(&fetch_traces)->default_value(fetch_traces), "Fetch traces")
       ("fetch-deltas", bpo::bool_switch(&fetch_deltas)->default_value(fetch_deltas), "Fetch deltas")
       ("fetch-finality-data", bpo::bool_switch(&fetch_finality_data)->default_value(fetch_finality_data), "Fetch finality data")
+      ("decode-blocks", bpo::bool_switch(&decode_blocks)->default_value(decode_blocks), "Also print each fetched block decoded, with its finality extension")
       ;
    bpo::variables_map varmap;
    bpo::store(bpo::parse_command_line(argc, argv, cli), varmap);
@@ -157,7 +191,10 @@ int main(int argc, char* argv[]) {
          rapidjson::StringBuffer result_sb;
          rapidjson::PrettyWriter<rapidjson::StringBuffer> result_writer(result_sb);
          result_document[1].Accept(result_writer);
-         std::cout << result_sb.GetString() << std::endl << "}" << std::endl;
+         std::cout << result_sb.GetString() << std::endl;
+         if(decode_blocks && result_document[1]["block"].IsString())
+            std::cout << ", \"decoded_block\":" << std::endl << decode_block(abi, result_document[1]["block"].GetString()) << std::endl;
+         std::cout << "}" << std::endl;
 
          // validate after streaming, so that invalid entry is included in the output
          uint32_t this_block_num = 0;

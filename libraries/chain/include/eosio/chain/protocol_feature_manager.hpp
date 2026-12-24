@@ -39,6 +39,16 @@ enum class builtin_protocol_feature_t : uint32_t {
    disable_deferred_trxs_stage_1 = 22,
    disable_deferred_trxs_stage_2 = 23,
    savanna = 24,
+   pq_keys = 25,                  // prototype: ML-DSA-65 and SLH-DSA-SHA2-128s keys
+   pq_fndsa_prestandard = 26,     // FN-DSA-512 and FN-DSA-1024 (Falcon) as pinned; FIPS 206 is not final
+   pq_fndsa_verify = 27,          // fndsa_verify host function: contracts verify FN-DSA signatures
+   pq_block_signing_keys = 28,    // post-quantum keys in block signing authorities (producer keys)
+   pq_finalizer_keys = 29,        // post-quantum keys for finalizers, next to BLS (hybrid votes and QCs)
+   pq_mldsa44 = 30,               // ML-DSA-44 (FIPS 204) keys, from mldsa-native
+   pq_mldsa87 = 31,               // ML-DSA-87 (FIPS 204) keys, from mldsa-native
+   pq_candidates = 32,            // measurement only, not standards: MAYO-1, MAYO-2
+   disable_classic_keys_stage_1 = 33, // no K1, R1, WebAuthn (any key that is not post-quantum) in new authorities
+   disable_classic_keys_stage_2 = 34, // signatures of those keys are no longer accepted
    reserved_private_fork_protocol_features = 500000,
 };
 

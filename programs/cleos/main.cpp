@@ -80,6 +80,7 @@ Options:
 #include <fc/variant_object.hpp>
 
 #include <eosio/chain/name.hpp>
+#include <eosio/chain/pq_finalizer_key.hpp>
 #include <eosio/chain/config.hpp>
 #include <eosio/chain/trace.hpp>
 #include <eosio/chain_plugin/chain_plugin.hpp>
@@ -248,7 +249,12 @@ void add_standard_transaction_options(CLI::App* cmd, string default_permission =
 
 bool is_public_key_str(const std::string& potential_key_str) {
    return boost::istarts_with(potential_key_str, "EOS") || boost::istarts_with(potential_key_str, "PUB_R1") ||  boost::istarts_with(potential_key_str, "PUB_K1") ||  boost::istarts_with(potential_key_str, "PUB_WA")
-       || boost::istarts_with(potential_key_str, "PUB_EM") || boost::istarts_with(potential_key_str, "PUB_ED");
+       || boost::istarts_with(potential_key_str, "PUB_EM") || boost::istarts_with(potential_key_str, "PUB_ED")
+       || boost::istarts_with(potential_key_str, "PUB_MLDSA65") || boost::istarts_with(potential_key_str, "PUB_SLHDSA128S")
+       || boost::istarts_with(potential_key_str, "PUB_FNDSA512") || boost::istarts_with(potential_key_str, "PUB_FNDSA1024")
+       || boost::istarts_with(potential_key_str, "PUB_MLDSA44")
+        || boost::istarts_with(potential_key_str, "PUB_MLDSA87")
+        || boost::istarts_with(potential_key_str, "PUB_MAYO");
 }
 
 class signing_keys_option {
@@ -2848,29 +2854,66 @@ int main( int argc, char** argv ) {
    bool r1 = false;
    bool em = false;
    bool ed = false;
+   string create_key_type;
    string key_file;
    bool print_console = false;
    // create key
-   auto create_key = create->add_subcommand("key", localized("Create a new keypair and print the public and private keys"))->callback( [&r1, &em, &ed, &key_file, &print_console](){
+   auto create_key = create->add_subcommand("key", localized("Create a new keypair and print the public and private keys"))->callback( [&r1, &em, &ed, &create_key_type, &key_file, &print_console](){
       if (key_file.empty() && !print_console) {
          std::cerr << "ERROR: Either indicate a file using \"--file\" or pass \"--to-console\"" << std::endl;
          return;
       }
 
-      auto pk    = r1 ? private_key_type::generate_r1()
-                 : em ? private_key_type::generate<fc::em::private_key_shim>()
-                 : ed ? private_key_type::generate<fc::ed::private_key_shim>()
-                      : private_key_type::generate();
+      private_key_type pk;
+      if (create_key_type == "MLDSA65")
+         pk = private_key_type::generate<fc::crypto::pq::mldsa65_private_key>();
+      else if (create_key_type == "SLHDSA128S")
+         pk = private_key_type::generate<fc::crypto::pq::slhdsa128s_private_key>();
+      else if (create_key_type == "FNDSA512")
+         pk = private_key_type::generate<fc::crypto::pq::fndsa512_private_key>();
+      else if (create_key_type == "FNDSA1024")
+         pk = private_key_type::generate<fc::crypto::pq::fndsa1024_private_key>();
+      else if (create_key_type == "MLDSA44")
+         pk = private_key_type::generate<fc::crypto::pq::mldsa44_private_key>();
+      else if (create_key_type == "MLDSA87")
+         pk = private_key_type::generate<fc::crypto::pq::mldsa87_private_key>();
+      else if (create_key_type == "MAYO1")
+         pk = private_key_type::generate<fc::crypto::pq::mayo1_private_key>();
+      else if (create_key_type == "MAYO2")
+         pk = private_key_type::generate<fc::crypto::pq::mayo2_private_key>();
+      else if (r1 || create_key_type == "R1")
+         pk = private_key_type::generate_r1();
+      else if (em || create_key_type == "EM")
+         pk = private_key_type::generate<fc::em::private_key_shim>();
+      else if (ed || create_key_type == "ED")
+         pk = private_key_type::generate<fc::ed::private_key_shim>();
+      else if (create_key_type.empty() || create_key_type == "K1")
+         pk = private_key_type::generate();
+      else {
+         std::cerr << "ERROR: unknown key type " << create_key_type << std::endl;
+         return;
+      }
       auto privs = pk.to_string({});
       auto pubs  = pk.get_public_key().to_string({});
+      // PQ_FINALIZER_KEYS: a finalizer policy holds a post-quantum key whole (an account public key is its id);
+      // SLH-DSA-SHA2-128s cannot be a finalizer key
+      std::string fin_key;
+      if (create_key_type == "MLDSA65" || create_key_type == "FNDSA512" ||
+          create_key_type == "FNDSA1024" || create_key_type == "MLDSA44" || create_key_type == "MLDSA87" ||
+          create_key_type == "MAYO1" || create_key_type == "MAYO2")
+         fin_key = eosio::chain::pq_fin_private_key{privs}.get_public_key().to_string();
       if (print_console) {
          std::cout << localized("Private key: ${key}", ("key",  privs) ) << std::endl;
          std::cout << localized("Public key: ${key}", ("key", pubs ) ) << std::endl;
+         if (!fin_key.empty())
+            std::cout << "Finalizer key: " << fin_key << std::endl;
       } else {
          std::cerr << localized("saving keys to ${filename}", ("filename", key_file)) << std::endl;
          std::ofstream out( key_file.c_str() );
          out << localized("Private key: ${key}", ("key",  privs) ) << std::endl;
          out << localized("Public key: ${key}", ("key", pubs ) ) << std::endl;
+         if (!fin_key.empty())
+            out << "Finalizer key: " << fin_key << std::endl;
       }
    });
    auto r1_flag = create_key->add_flag( "--r1", r1, "Generate a key using the R1 curve (iPhone), instead of the K1 curve (Bitcoin)"  );
@@ -2878,6 +2921,8 @@ int main( int argc, char** argv ) {
    auto ed_flag = create_key->add_flag( "--ed", ed, localized("Generate an ED key (ed25519, as in Solana / Phantom)"));
    r1_flag->excludes(em_flag)->excludes(ed_flag);
    em_flag->excludes(ed_flag);
+   auto key_type_opt = create_key->add_option( "--key-type", create_key_type, localized("Key type: K1, R1, EM, ED, MLDSA65, SLHDSA128S, FNDSA512, FNDSA1024, MLDSA44, MLDSA87 (post-quantum; FNDSA is pre-standard), or the measurement-only candidates MAYO1, MAYO2"));
+   key_type_opt->excludes(r1_flag)->excludes(em_flag)->excludes(ed_flag);
    create_key->add_option("-f,--file", key_file, localized("Name of file to write private/public key output to. (Must be set, unless \"--to-console\" is passed"));
    create_key->add_flag( "--to-console", print_console, localized("Print private/public keys to console."));
 
@@ -3811,7 +3856,7 @@ int main( int argc, char** argv ) {
    string wallet_create_key_type;
    auto createKeyInWallet = wallet->add_subcommand("create_key", localized("Create private key within wallet"));
    createKeyInWallet->add_option("-n,--name", wallet_name, localized("The name of the wallet to create key into"))->capture_default_str();
-   createKeyInWallet->add_option("key_type", wallet_create_key_type, localized("Key type to create (K1/R1/EM/ED)"))->type_name("K1/R1/EM/ED")->capture_default_str();
+   createKeyInWallet->add_option("key_type", wallet_create_key_type, localized("Key type to create (K1/R1/EM/ED/MLDSA65/SLHDSA128S/FNDSA512/FNDSA1024/MLDSA44/MLDSA87)"))->type_name("K1/R1/EM/ED/MLDSA65/SLHDSA128S/FNDSA512/FNDSA1024/MLDSA44/MLDSA87")->capture_default_str();
    createKeyInWallet->callback([&wallet_name, &wallet_create_key_type] {
       //an empty key type is allowed -- it will let the underlying wallet pick which type it prefers
       fc::variants vs = {fc::variant(wallet_name), fc::variant(wallet_create_key_type)};

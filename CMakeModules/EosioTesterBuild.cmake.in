@@ -47,6 +47,12 @@ find_library(libfc fc @CMAKE_BINARY_DIR@/libraries/libfc NO_DEFAULT_PATH)
 find_library(libsecp256k1 secp256k1 @CMAKE_BINARY_DIR@/libraries/libfc/secp256k1 NO_DEFAULT_PATH)
 find_library(libbn256 bn256 @CMAKE_BINARY_DIR@/libraries/libfc/libraries/bn256/src NO_DEFAULT_PATH)
 find_library(libbls12-381 bls12-381 @CMAKE_BINARY_DIR@/libraries/libfc/libraries/bls12-381 NO_DEFAULT_PATH)
+# Ed25519 keys of Alcor
+find_library(libsodium sodium @CMAKE_BINARY_DIR@/libraries/libfc/libsodium/install/lib NO_DEFAULT_PATH)
+# post-quantum signature schemes
+find_library(libfndsa fndsa @CMAKE_BINARY_DIR@/libraries/libfc/libraries/c-fn-dsa NO_DEFAULT_PATH)
+find_library(libmldsa_native mldsa_native @CMAKE_BINARY_DIR@/libraries/libfc/libraries/mldsa-native NO_DEFAULT_PATH)
+find_library(liboqs_min oqs @FC_LIBOQS_PREFIX@/lib NO_DEFAULT_PATH)
 
 find_library(libwasm WASM @CMAKE_BINARY_DIR@/libraries/wasm-jit/Source/WASM NO_DEFAULT_PATH)
 find_library(libwast WAST @CMAKE_BINARY_DIR@/libraries/wasm-jit/Source/WAST NO_DEFAULT_PATH)
@@ -85,6 +91,10 @@ target_link_libraries(EosioChain INTERFACE
    ${libsecp256k1}
    ${libbn256}
    ${libbls12-381}
+   ${libsodium}
+   ${libfndsa}
+   ${libmldsa_native}
+   ${liboqs_min}
    @GMP_LIBRARY@
 
    Boost::date_time

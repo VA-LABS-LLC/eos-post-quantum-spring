@@ -482,6 +482,50 @@ namespace eosio { namespace chain {
 
    std::function<void()> authorization_manager::_noop_checktime{&noop_checktime};
 
+   void authorization_manager::check_no_disabled_keys( const flat_set<public_key_type>& provided_keys )const {
+      if( !_control.is_builtin_activated( builtin_protocol_feature_t::disable_classic_keys_stage_2 ) )
+         return;
+      for( const auto& k : provided_keys ) {
+         EOS_ASSERT( is_pq_key_type(k.which()), disabled_signature_type,
+                     "only signatures of post-quantum keys are accepted since DISABLE_CLASSIC_KEYS_STAGE_2, not of ${k}", ("k", k) );
+      }
+   }
+
+   bool authorization_manager::can_be_satisfied_with_pq_keys( const permission_level& level, const std::function<void()>& checktime )const {
+      // every post-quantum key that the permission, or a permission it refers to, names
+      flat_set<public_key_type>  keys;
+      flat_set<permission_level> seen{level};
+      vector<permission_level>   to_visit{level};
+      while( !to_visit.empty() ) {
+         checktime();
+         const permission_object* po = find_permission( to_visit.back() );
+         to_visit.pop_back();
+         if( !po )
+            continue;
+         for( const auto& k : po->auth.keys ) {
+            const auto key = k.key.to_public_key();
+            if( is_pq_key_type(key.which()) )
+               keys.insert( key );
+         }
+         for( const auto& a : po->auth.accounts ) {
+            if( seen.insert( a.permission ).second )
+               to_visit.push_back( a.permission );
+         }
+      }
+
+      auto checker = make_auth_checker( [&](const permission_level& p) -> const shared_authority* {
+                                          const permission_object* po = find_permission(p);
+                                          return po ? &po->auth : nullptr;
+                                        },
+                                        _control.get_global_properties().configuration.max_authority_depth,
+                                        keys,
+                                        {},
+                                        fc::microseconds(0),
+                                        checktime
+                                      );
+      return checker.satisfied( level );
+   }
+
    void
    authorization_manager::check_authorization( const vector<action>&                actions,
                                                const flat_set<public_key_type>&     provided_keys,
@@ -496,6 +540,16 @@ namespace eosio { namespace chain {
       const auto& checktime = ( static_cast<bool>(_checktime) ? _checktime : _noop_checktime );
 
       auto delay_max_limit = fc::seconds( _control.get_global_properties().configuration.max_transaction_delay );
+
+      // a signature of a key type that is not activated yet is invalid on its own, whether or not it is used
+      const auto num_supported_key_types = _db.get<protocol_state_object>().num_supported_key_types;
+      for( const auto& k : provided_keys ) {
+         EOS_ASSERT( is_supported_key_type(k.which(), num_supported_key_types) || check_but_dont_fail, unactivated_signature_type,
+                     "Unactivated signature type used in transaction" );
+      }
+
+      if( !check_but_dont_fail )
+         check_no_disabled_keys( provided_keys );
 
       auto effective_provided_delay =  (provided_delay >= delay_max_limit) ? fc::microseconds::maximum() : provided_delay;
 
@@ -605,6 +659,8 @@ namespace eosio { namespace chain {
 
       auto delay_max_limit = fc::seconds( _control.get_global_properties().configuration.max_transaction_delay );
 
+      check_no_disabled_keys( provided_keys );
+
       auto checker = make_auth_checker( [&](const permission_level& p) -> const shared_authority* {
                                           if(const permission_object* po = find_permission(p))
                                              return &po->auth;
@@ -641,6 +697,14 @@ namespace eosio { namespace chain {
                                                                        fc::microseconds provided_delay
                                                                      )const
    {
+      // do not ask for a signature the chain would refuse
+      flat_set<public_key_type> accepted_keys;
+      const bool classic_disabled = _control.is_builtin_activated( builtin_protocol_feature_t::disable_classic_keys_stage_2 );
+      for( const auto& k : candidate_keys ) {
+         if( !classic_disabled || is_pq_key_type(k.which()) )
+            accepted_keys.insert( accepted_keys.end(), k );
+      }
+
       auto checker = make_auth_checker( [&](const permission_level& p) -> const shared_authority* {
                                           if(const permission_object* po = find_permission(p))
                                              return &po->auth;
@@ -648,7 +712,7 @@ namespace eosio { namespace chain {
                                              return nullptr;
                                         },
                                         _control.get_global_properties().configuration.max_authority_depth,
-                                        candidate_keys,
+                                        accepted_keys,
                                         {},
                                         provided_delay,
                                         _noop_checktime

@@ -190,7 +190,7 @@ try:
         Utils.errorExit("failed to catch a block produced by defproducera")
 
     Utils.Print("catching the start of defproducerb")
-    tries = 30
+    tries = 2*Utils.ProducerRepetitions
     while blockProducer != "defproducerb" and tries > 0:
         blockNum+=1
         blockProducer=node.getBlockProducerByNum(blockNum)
@@ -212,7 +212,7 @@ try:
     preKillBlockProducer=nonProdNode.getBlockProducerByNum(preKillBlockNum)
     # kill before defproducerc
     killAtProducer="defproducerb"
-    inRowCountPerProducer=10 # kill before c can produce
+    inRowCountPerProducer=Utils.ProducerRepetitions-2 # kill before c can produce
     nonProdNode.killNodeOnProducer(producer=killAtProducer, whereInSequence=(inRowCountPerProducer-1))
 
 

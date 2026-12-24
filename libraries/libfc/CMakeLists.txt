@@ -3,6 +3,9 @@ add_subdirectory( libsodium )
 add_subdirectory( libraries/bn256/src )
 add_subdirectory( libraries/bls12-381 )
 add_subdirectory( libraries/boringssl )
+add_subdirectory( libraries/c-fn-dsa )   # FN-DSA (Falcon), pre-standard; see docs/pq_keys.md
+add_subdirectory( libraries/mldsa-native )   # ML-DSA-44 and ML-DSA-87 (FIPS 204), mldsa-native; see docs/pq_keys.md
+add_subdirectory( libraries/pq-candidates )   # MAYO: measurement only; see docs/pq_candidates.md
 
 set(CMAKE_THREAD_PREFER_PTHREAD TRUE)
 set(THREADS_PREFER_PTHREAD_FLAG TRUE)
@@ -52,6 +55,8 @@ set( fc_sources
      src/crypto/elliptic_em.cpp
      src/crypto/elliptic_ed.cpp
      src/crypto/signing_message.cpp
+     src/crypto/elliptic_pq.cpp
+     src/crypto/elliptic_pq_candidates.cpp
      src/crypto/rand.cpp
      src/crypto/public_key.cpp
      src/crypto/private_key.cpp
@@ -111,7 +116,7 @@ if(APPLE)
 endif()
 target_link_libraries( fc PUBLIC Boost::date_time Boost::chrono Boost::iostreams Boost::interprocess Boost::multi_index Boost::dll
                                  Boost::multiprecision Boost::beast Boost::asio Boost::thread Boost::crc Threads::Threads
-                                 boringssl ZLIB::ZLIB ${PLATFORM_SPECIFIC_LIBS} ${CMAKE_DL_LIBS} secp256k1 bls12-381 ${security_framework} ${corefoundation_framework})
+                                 boringssl fndsa mldsa_native pq_candidates ZLIB::ZLIB ${PLATFORM_SPECIFIC_LIBS} ${CMAKE_DL_LIBS} secp256k1 bls12-381 ${security_framework} ${corefoundation_framework})
 
 add_subdirectory( test )
 

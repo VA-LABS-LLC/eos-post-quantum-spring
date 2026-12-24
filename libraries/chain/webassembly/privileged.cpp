@@ -24,7 +24,10 @@ namespace eosio { namespace chain { namespace webassembly {
 
    void interface::preactivate_feature( legacy_ptr<const digest_type> feature_digest ) {
       EOS_ASSERT(!context.trx_context.is_read_only(), wasm_execution_error, "preactivate_feature not allowed in a readonly transaction");
+      const bool classic_keys_disabled = context.control.classic_keys_disabled_or_preactivated();
       context.control.preactivate_feature( *feature_digest, context.trx_context.is_transient() );
+      if( !classic_keys_disabled && context.control.classic_keys_disabled_or_preactivated() )
+         context.control.assert_classic_keys_not_needed( context.trx_context );
    }
 
    void interface::set_resource_limits( account_name account, int64_t ram_bytes, int64_t net_weight, int64_t cpu_weight ) {
@@ -52,20 +55,30 @@ namespace eosio { namespace chain { namespace webassembly {
       );
 
       const size_t num_supported_key_types = context.db.get<protocol_state_object>().num_supported_key_types;
+      // Post-quantum producer keys need PQ_BLOCK_SIGNING_KEYS; until then producer keys stay K1/R1/WebAuthn even
+      // after PQ_KEYS is activated. EM and ED keys never sign blocks.
+      const bool pq_block_keys = context.control.is_builtin_activated( builtin_protocol_feature_t::pq_block_signing_keys );
+      const bool classic_keys_disabled = context.control.classic_keys_disabled_or_preactivated();
 
       // check that producers are unique
       std::set<account_name> unique_producers;
       for (const auto& p: producers) {
          EOS_ASSERT( context.is_account(p.producer_name), wasm_execution_error, "producer schedule includes a nonexisting account" );
-         std::visit([&p, num_supported_key_types, validate_keys](const auto& a) {
+         std::visit([&p, num_supported_key_types, pq_block_keys, classic_keys_disabled, validate_keys](const auto& a) {
             uint32_t sum_weights = 0;
             std::set<public_key_type> unique_keys;
             for (const auto& kw: a.keys ) {
-               EOS_ASSERT( is_block_signing_key_type(kw.key.which()), wasm_execution_error,
+               EOS_ASSERT( !is_wallet_key_type(kw.key.which()), wasm_execution_error,
                            "producer schedule includes an EM or ED key for ${account}: these keys sign transactions only, not blocks",
                            ("account", p.producer_name) );
                EOS_ASSERT( kw.key.which() < num_supported_key_types, unactivated_key_type,
                            "Unactivated key type used in proposed producer schedule");
+               EOS_ASSERT( pq_block_keys || !is_pq_key_type(kw.key.which()), wasm_execution_error,
+                           "post-quantum keys cannot be used as block signing keys");
+
+               EOS_ASSERT( !classic_keys_disabled || is_pq_key_type(kw.key.which()), wasm_execution_error,
+                           "producer schedule includes a classic key for ${account}, disabled by DISABLE_CLASSIC_KEYS_STAGE_2",
+                           ("account", p.producer_name) );
 
                if( validate_keys ) {
                   EOS_ASSERT( kw.key.valid(), wasm_execution_error, "producer schedule includes an invalid key" );
@@ -166,16 +179,70 @@ namespace eosio { namespace chain { namespace webassembly {
       std::vector<finalizer_authority>  finalizers;
    };
 
+   // format 1 (PQ_FINALIZER_KEYS): each finalizer also names a post-quantum key
+   struct pq_finalizer_public_key {
+      uint8_t                  type = 0;   // 0 FN-DSA-512, 1 FN-DSA-1024, 2 ML-DSA-65, 4 ML-DSA-44, 5 ML-DSA-87 (3 is unused);
+                                       // candidates 6 MAYO-1, 7 MAYO-2
+      std::vector<uint8_t>     data;       // the whole public key
+   };
+   struct finalizer_authority_v1 {
+      std::string              description;
+      uint64_t                 weight = 0;
+      std::vector<uint8_t>     public_key; // BLS, as in format 0
+      pq_finalizer_public_key  pq_public_key;
+   };
+   struct finalizer_policy_v1 {
+      uint64_t                             threshold = 0;
+      std::vector<finalizer_authority_v1>  finalizers;
+   };
+
    void interface::set_finalizers(uint64_t packed_finalizer_format, span<const char> packed_finalizer_policy) {
       EOS_ASSERT(!context.trx_context.is_read_only(), wasm_execution_error,
                  "set_finalizers not allowed in a readonly transaction");
-      if (packed_finalizer_format != 0) {
+      if (packed_finalizer_format == 1) {
+         EOS_ASSERT( context.control.is_builtin_activated(builtin_protocol_feature_t::pq_finalizer_keys), wasm_execution_error,
+                     "Finalizer policy format 1 needs PQ_FINALIZER_KEYS" );
+      } else if (packed_finalizer_format != 0) {
          EOS_THROW(wasm_execution_error, "Finalizer policy is in an unknown format!");
       }
+      EOS_ASSERT( packed_finalizer_format == 1 || !context.control.classic_keys_disabled_or_preactivated(), wasm_execution_error,
+                  "Finalizer policies must name post-quantum keys (format 1) since DISABLE_CLASSIC_KEYS_STAGE_2" );
 
       fc::datastream<const char*> ds( packed_finalizer_policy.data(), packed_finalizer_policy.size() );
       finalizer_policy abi_finpol;
-      fc::raw::unpack(ds, abi_finpol);
+      std::vector<chain::pq_fin_public_key> pq_keys;
+      if (packed_finalizer_format == 1) {
+         finalizer_policy_v1 v1;
+         fc::raw::unpack(ds, v1);
+         abi_finpol.threshold = v1.threshold;
+         for (auto& f : v1.finalizers) {
+            const uint8_t t = f.pq_public_key.type;
+            EOS_ASSERT( chain::pq_fin_public_key_size(t) != 0, wasm_execution_error,
+                        "Unknown post-quantum finalizer key type ${t}", ("t", t) );
+            const bool fndsa = t == static_cast<uint8_t>(chain::pq_fin_key_type::fndsa512)
+                            || t == static_cast<uint8_t>(chain::pq_fin_key_type::fndsa1024);
+            EOS_ASSERT( !fndsa || context.control.is_builtin_activated(builtin_protocol_feature_t::pq_fndsa_prestandard),
+                        wasm_execution_error, "FN-DSA finalizer keys need PQ_FNDSA_PRESTANDARD" );
+            EOS_ASSERT( t != static_cast<uint8_t>(chain::pq_fin_key_type::mldsa44) ||
+                        context.control.is_builtin_activated(builtin_protocol_feature_t::pq_mldsa44),
+                        wasm_execution_error, "ML-DSA-44 finalizer keys need PQ_MLDSA44" );
+            EOS_ASSERT( t != static_cast<uint8_t>(chain::pq_fin_key_type::mldsa87) ||
+                        context.control.is_builtin_activated(builtin_protocol_feature_t::pq_mldsa87),
+                        wasm_execution_error, "ML-DSA-87 finalizer keys need PQ_MLDSA87" );
+            EOS_ASSERT( t < static_cast<uint8_t>(chain::pq_fin_key_type::mayo1) ||
+                        context.control.is_builtin_activated(builtin_protocol_feature_t::pq_candidates),
+                        wasm_execution_error, "candidate finalizer keys need PQ_CANDIDATES" );
+            chain::pq_fin_public_key k{.type = t, .data = std::vector<char>(f.pq_public_key.data.begin(), f.pq_public_key.data.end())};
+            EOS_ASSERT( k.valid(), wasm_execution_error, "Invalid ${n} finalizer key length",
+                        ("n", chain::pq_fin_key_type_name(t)) );
+            pq_keys.push_back(std::move(k));
+            abi_finpol.finalizers.push_back(finalizer_authority{.description = std::move(f.description),
+                                                               .weight = f.weight,
+                                                               .public_key = std::move(f.public_key)});
+         }
+      } else {
+         fc::raw::unpack(ds, abi_finpol);
+      }
 
       std::vector<finalizer_authority>& finalizers = abi_finpol.finalizers;
 
@@ -208,6 +275,34 @@ namespace eosio { namespace chain { namespace webassembly {
                   "Finalizer policy threshold (${t}) must be greater than half of the sum of the weights (${w}), "
                   "and less than or equal to the sum of the weights",
                   ("t", finpol.threshold)("w", weight_sum) );
+
+      if (!pq_keys.empty()) {
+         // no post-quantum key twice, and a BLS key keeps the post-quantum key it has in the active, pending and
+         // proposed policies: a finalizer signs one post-quantum vote that serves both the active and the pending
+         // policy, and a proposed one can become pending while this one waits behind it
+         std::set<chain::pq_fin_public_key> unique_pq_keys;
+         for (const auto& k : pq_keys) {
+            EOS_ASSERT( unique_pq_keys.insert(k).second, wasm_execution_error, "Duplicate post-quantum finalizer key" );
+         }
+         auto check_same_as = [&](const chain::finalizer_policy_ptr& other) {
+            if (!other || !other->requires_pq())
+               return;
+            for (size_t i = 0; i < finpol.finalizers.size(); ++i) {
+               for (size_t j = 0; j < other->finalizers.size(); ++j) {
+                  if (other->finalizers[j].public_key == finpol.finalizers[i].public_key) {
+                     EOS_ASSERT( other->pq_keys[j] == pq_keys[i], wasm_execution_error,
+                                 "Finalizer ${k} must keep its post-quantum key while it is in the active, the pending or a proposed policy",
+                                 ("k", finpol.finalizers[i].public_key.to_string()) );
+                  }
+               }
+            }
+         };
+         check_same_as(context.control.head_active_finalizer_policy());
+         check_same_as(context.control.head_pending_finalizer_policy());
+         for (const auto& p : context.control.head_proposed_finalizer_policies())
+            check_same_as(p);
+         finpol.pq_keys = std::move(pq_keys);
+      }
 
       context.trx_context.set_proposed_finalizers( std::move(finpol) );
    }
@@ -289,3 +384,6 @@ namespace eosio { namespace chain { namespace webassembly {
 
 FC_REFLECT(eosio::chain::webassembly::finalizer_authority, (description)(weight)(public_key));
 FC_REFLECT(eosio::chain::webassembly::finalizer_policy, (threshold)(finalizers));
+FC_REFLECT(eosio::chain::webassembly::pq_finalizer_public_key, (type)(data));
+FC_REFLECT(eosio::chain::webassembly::finalizer_authority_v1, (description)(weight)(public_key)(pq_public_key));
+FC_REFLECT(eosio::chain::webassembly::finalizer_policy_v1, (threshold)(finalizers));

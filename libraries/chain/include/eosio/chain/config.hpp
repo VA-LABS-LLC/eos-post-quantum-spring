@@ -121,6 +121,8 @@ const static uint32_t   hashing_checktime_block_size       = 10*1024;  /// call 
 /// alcor-chain: longest message ed25519_verify takes. libsodium hashes the message in one call that checktime cannot
 /// interrupt; 64 KiB is about 0.1 ms of SHA-512 and also the longest Solana off-chain message.
 const static uint32_t   ed25519_verify_max_message_size    = 64*1024;
+/// longest message fndsa_verify takes: c-fn-dsa hashes it in one call that checktime cannot interrupt
+const static uint32_t   fndsa_verify_max_message_size      = 64*1024;
 
 #ifdef EOSIO_EOS_VM_JIT_RUNTIME_ENABLED
 const static eosio::chain::wasm_interface::vm_type default_wasm_runtime = eosio::chain::wasm_interface::vm_type::eos_vm_jit;

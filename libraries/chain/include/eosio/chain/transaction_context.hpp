@@ -168,6 +168,8 @@ namespace eosio::chain {
 
          int64_t set_proposed_producers(vector<producer_authority> producers);
          void    set_proposed_finalizers(finalizer_policy&& fin_pol);
+         /// the producer schedule and the finalizer policy that this transaction proposed so far
+         const trx_block_context& proposals() const { return trx_blk_context; }
 
       private:
 

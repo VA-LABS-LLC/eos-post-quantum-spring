@@ -13,6 +13,9 @@
 
 #include "finality_proof.hpp"
 
+#include <eosio/chain/pq_finalizer_key.hpp>
+#include <fc/crypto/elliptic_pq.hpp>
+
 using namespace eosio::chain;
 using namespace eosio::testing;
 
@@ -733,6 +736,188 @@ BOOST_AUTO_TEST_SUITE(svnn_ibc)
          ("finalizers_count", 21)
       );
 
+   } FC_LOG_AND_RETHROW() }
+
+
+   // PQ_FINALIZER_KEYS: what this light client does when the chain moves to a finalizer policy with post-quantum keys.
+   // The same steps twice: a new policy with BLS keys only, which the client learns, and the same policy with an FN-DSA-512
+   // key for every finalizer. The client recomputes a policy's digest from generation, threshold and BLS keys, while the
+   // chain hashes the post-quantum keys as well. The QCs check out, but the block that made the policy pending, rebuilt by
+   // the client with its own digest, is not in the chain's finality tree, so the proof is refused: the client cannot learn
+   // the policy and stops there (it is not led anywhere else).
+
+   // apply() requires the receiver's authority and hands the action data to set_finalizers format 1
+   const char* set_finalizers_v1_wast = R"=====(
+(module
+ (import "env" "require_auth" (func $require_auth (param i64)))
+ (import "env" "action_data_size" (func $action_data_size (result i32)))
+ (import "env" "read_action_data" (func $read_action_data (param i32 i32) (result i32)))
+ (import "env" "set_finalizers" (func $set_finalizers (param i64 i32 i32)))
+ (memory $0 4)
+ (export "apply" (func $apply))
+ (func $apply (param $0 i64) (param $1 i64) (param $2 i64)
+   (local $3 i32)
+   (call $require_auth (get_local $0))
+   (set_local $3 (call $action_data_size))
+   (drop (call $read_action_data (i32.const 16) (get_local $3)))
+   (call $set_finalizers (i64.const 1) (i32.const 16) (get_local $3))
+ )
+)
+)=====";
+
+   template<typename T>
+   void append_packed(bytes& out, const T& v) {
+      const auto p = fc::raw::pack(v);
+      out.insert(out.end(), p.begin(), p.end());
+   }
+
+   // set_finalizers format 1: {threshold, [{description, weight, bls public key, {pq key type, pq key}}]}
+   bytes policy_v1(const std::vector<fc::crypto::blslib::bls_public_key>& bls, const std::vector<pq_fin_public_key>& pqk, uint64_t threshold) {
+      bytes out;
+      append_packed(out, threshold);
+      append_packed(out, fc::unsigned_int(static_cast<uint32_t>(bls.size())));
+      for( size_t i = 0; i < bls.size(); ++i ) {
+         append_packed(out, std::string("finalizer ") + std::to_string(i));
+         append_packed(out, uint64_t{1});
+         const auto& a = bls[i].affine_non_montgomery_le();
+         append_packed(out, std::vector<uint8_t>(a.begin(), a.end()));
+         append_packed(out, pqk[i].type);
+         append_packed(out, std::vector<uint8_t>(pqk[i].data.begin(), pqk[i].data.end()));
+      }
+      return out;
+   }
+
+   // the policy as the light client takes it: what its ABI has room for
+   fc::variant client_policy(const finalizer_policy& p) {
+      fc::variants fins;
+      for( const auto& f : p.finalizers )
+         fins.push_back(mvo()("description", f.description)("weight", f.weight)("public_key", f.public_key.to_string()));
+      return mvo()("generation", p.generation)("threshold", p.threshold)("finalizers", fins);
+   }
+
+   // returns the error the light client gives for the proof of the new policy, or "" when it takes it
+   std::string switch_policy(bool post_quantum) {
+      finality_proof::proof_test_cluster<4> cluster;
+      auto genesis = cluster.produce_block();
+      const uint32_t genesis_num = genesis.block->block_num();
+      auto index = [&](const finality_proof::ibc_block_data_t& b) { return b.block->block_num() - genesis_num; };
+
+      cluster.node0.create_account("ibc"_n);
+      cluster.node0.set_code("ibc"_n, eosio::testing::test_contracts::ibc_wasm());
+      cluster.node0.set_abi("ibc"_n, eosio::testing::test_contracts::ibc_abi());
+      cluster.node0.push_action("ibc"_n, "setfpolicy"_n, "ibc"_n, mvo()("from_block_num", 1)("policy", cluster.active_finalizer_policy));
+
+      // a privileged account that proposes format 1 policies
+      cluster.node0.create_account("finsetter"_n);
+      cluster.node0.set_code("finsetter"_n, set_finalizers_v1_wast);
+      cluster.node0.push_action(config::system_account_name, "setpriv"_n, config::system_account_name,
+                                mvo()("account", "finsetter"_n)("is_priv", 1));
+      cluster.produce_blocks(4);
+
+      // the same finalizers; with post-quantum keys, each node also gets its finalizer's FN-DSA-512 key
+      const auto& bls = cluster.fin_policy_pubkeys_0;
+      std::vector<pq_fin_public_key> pq_pubs;
+      for( size_t i = 0; i < cluster.num_nodes; ++i ) {
+         const auto priv = private_key_type::generate<fc::crypto::pq::fndsa512_private_key>().to_string({});
+         pq_pubs.push_back(pq_fin_private_key{priv}.get_public_key());
+         cluster.nodes[i].control->set_node_finalizer_pq_keys({{bls.at(i).to_string(), priv}});
+      }
+      if( post_quantum ) {
+         signed_transaction trx;
+         trx.actions.emplace_back(vector<permission_level>{{"finsetter"_n, config::active_name}}, "finsetter"_n, "setfin"_n,
+                                  policy_v1({bls.begin(), bls.end()}, pq_pubs, cluster.active_finalizer_policy.threshold));
+         cluster.node0.set_transaction_headers(trx);
+         trx.sign(cluster.node0.get_private_key("finsetter"_n, "active"), cluster.node0.get_chain_id());
+         cluster.node0.push_transaction(trx);
+      } else {
+         auto indices = cluster.fin_policy_indices_0;
+         indices[0] = 1; // another BLS key for node0, as in ibc_test
+         cluster.node0.finkeys.set_finalizer_policy(indices);
+      }
+
+      auto proposed = cluster.produce_block();               // holds the proposed policy
+      BOOST_REQUIRE(finality_proof::has_finalizer_policy_diffs(proposed.block));
+      auto b1 = cluster.produce_block();
+      const auto pending_before = cluster.last_pending_finalizer_policy_digest;
+      auto made_pending = cluster.produce_block();           // its QC makes `proposed` final: the policy is pending
+      BOOST_REQUIRE(pending_before != cluster.last_pending_finalizer_policy_digest);
+      const finalizer_policy pending = cluster.last_pending_finalizer_policy;
+      const digest_type pending_digest = cluster.last_pending_finalizer_policy_digest;
+      BOOST_REQUIRE_EQUAL(pending.pq_keys.empty(), !post_quantum);
+      auto qc_block = cluster.produce_block();               // QC on made_pending, from the active and the pending policy
+      auto with_qc  = cluster.produce_block();
+      BOOST_REQUIRE(with_qc.qc_data.qc.has_value() && with_qc.qc_data.qc->pending_policy_sig.has_value());
+      if( post_quantum ) // the chain itself goes on: the post-quantum votes are there
+         BOOST_REQUIRE(!with_qc.qc_data.qc->pending_policy_sig->pq_sigs.empty());
+
+      // as heavy_proof_4 of ibc_test: proves made_pending final, and with it the pending policy
+      mutable_variant_object proof = mvo()
+         ("proof", mvo()
+            ("finality_proof", mvo()
+               ("qc_block", mvo()
+                  ("major_version", 1)
+                  ("minor_version", 0)
+                  ("active_finalizer_policy_generation", qc_block.active_finalizer_policy_generation)
+                  ("last_pending_finalizer_policy_generation", qc_block.last_pending_finalizer_policy_generation)
+                  ("witness_hash", qc_block.level_2_commitments_digest)
+                  ("finality_mroot", qc_block.finality_root)
+               )
+               ("active_policy_qc", mvo()
+                  ("signature", with_qc.qc_data.qc.value().active_policy_sig.sig.to_string())
+                  ("finalizers", active_finalizers_string(with_qc))
+               )
+               ("pending_policy_qc", mvo()
+                  ("signature", with_qc.qc_data.qc.value().pending_policy_sig.value().sig.to_string())
+                  ("finalizers", active_finalizers_string(with_qc))
+               )
+            )
+            ("target_block_proof_of_inclusion", mvo()
+               ("target_block_index", index(made_pending))
+               ("final_block_index", index(made_pending))
+               ("target", fc::variants{"extended_block_data", mvo()
+                  ("finality_data", mvo()
+                     ("major_version", 1)
+                     ("minor_version", 0)
+                     ("active_finalizer_policy_generation", made_pending.active_finalizer_policy_generation)
+                     ("last_pending_finalizer_policy_generation", made_pending.last_pending_finalizer_policy_generation)
+                     ("pending_finalizer_policy", client_policy(pending))
+                     ("witness_hash", made_pending.level_3_commitments_digest)
+                     ("last_pending_finalizer_policy_start_timestamp", made_pending.last_pending_finalizer_policy_start_timestamp)
+                     ("finality_mroot", made_pending.finality_root)
+                  )
+                  ("timestamp", made_pending.block->timestamp)
+                  ("parent_timestamp", made_pending.parent_timestamp)
+                  ("dynamic_data", mvo()
+                     ("block_num", made_pending.block->block_num())
+                     ("action_proofs", fc::variants())
+                     ("action_mroot", made_pending.action_mroot)
+                  )}
+               )
+               ("merkle_branches", finality_proof::generate_proof_of_inclusion(cluster.get_finality_leaves(index(made_pending)), index(made_pending)))
+            )
+         );
+
+      // what the client computes for the policy, and what the chain committed to
+      finalizer_policy bls_only = pending;
+      bls_only.pq_keys.clear();
+      BOOST_CHECK_EQUAL(fc::sha256::hash(bls_only) == pending_digest, !post_quantum);
+
+      try {
+         cluster.node0.push_action("ibc"_n, "checkproof"_n, "ibc"_n, proof);
+      } catch( const eosio_assert_message_exception& e ) {
+         return e.top_message();
+      }
+      return "";
+   }
+
+   BOOST_AUTO_TEST_CASE(ibc_learns_bls_policy) { try {
+      BOOST_CHECK_EQUAL(switch_policy(false), "");
+   } FC_LOG_AND_RETHROW() }
+
+   BOOST_AUTO_TEST_CASE(ibc_stops_at_pq_policy) { try {
+      const auto error = switch_policy(true);
+      BOOST_TEST_MESSAGE("light client: " << error);
+      BOOST_CHECK(error.find("proof of inclusion is invalid") != std::string::npos);
    } FC_LOG_AND_RETHROW() }
 
 BOOST_AUTO_TEST_SUITE_END()

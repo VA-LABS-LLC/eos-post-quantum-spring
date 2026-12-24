@@ -284,6 +284,9 @@ const char set_producers_wast[] = R"=====(
 
 BOOST_AUTO_TEST_CASE(wallet_keys_cannot_sign_blocks) try {
    alcor_keys_tester t;
+   // all builtin features are active, PQ_BLOCK_SIGNING_KEYS among them: post-quantum producer keys are allowed,
+   // EM and ED keys stay refused
+   BOOST_REQUIRE(t.control->is_builtin_activated(builtin_protocol_feature_t::pq_block_signing_keys));
    t.create_accounts({"prodsetter"_n, "emprod"_n, "edprod"_n});
    t.set_code("prodsetter"_n, set_producers_wast);
    t.push_action(config::system_account_name, "setpriv"_n, config::system_account_name, mvo()("account", "prodsetter")("is_priv", 1));
@@ -315,6 +318,22 @@ BOOST_AUTO_TEST_CASE(wallet_keys_cannot_sign_blocks) try {
    // K1 producers still go through the same path
    propose(1, authorities("emprod"_n, {{base_tester::get_public_key("emprod"_n, "active"), 1}}));
    t.produce_block();
+} FC_LOG_AND_RETHROW()
+
+// The genesis key signs the first blocks, before any protocol feature is active, so it cannot be an EM or ED key
+// (nor a post-quantum one: pq_block_keys_tests/genesis_key)
+BOOST_AUTO_TEST_CASE(wallet_keys_cannot_be_the_genesis_key) try {
+   auto start = [](const public_key_type& key) {
+      fc::temp_directory tempdir;
+      auto [cfg, genesis] = tester::default_config(tempdir);
+      genesis.initial_key = key;
+      tester c(cfg, genesis);
+   };
+   auto refused = fc_exception_message_contains("the genesis key must be a key that signs blocks with no protocol feature active");
+   BOOST_CHECK_EXCEPTION(start(em_key("genesis").get_public_key()), misc_exception, refused);
+   BOOST_CHECK_EXCEPTION(start(ed_key("genesis").get_public_key()), misc_exception, refused);
+   // control: a K1 genesis key starts
+   BOOST_CHECK_NO_THROW(start(private_key_type::generate().get_public_key()));
 } FC_LOG_AND_RETHROW()
 
 BOOST_AUTO_TEST_CASE(ed25519_verify_host_function) try {

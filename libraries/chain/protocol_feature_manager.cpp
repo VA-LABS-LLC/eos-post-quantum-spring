@@ -363,6 +363,173 @@ host function call will trigger a transition to the Savanna consensus algorithm.
               builtin_protocol_feature_t::disable_deferred_trxs_stage_2
             }
          } )
+         (  builtin_protocol_feature_t::pq_keys, builtin_protocol_feature_spec{
+            "PQ_KEYS",
+            fc::variant("50955983ce3b0e4322fc62ca355d207ab757b960667c0ad1860a03254ff585f3").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: PQ_KEYS
+Depends on: WEBAUTHN_KEY
+
+Enables usage of post-quantum keys and signatures: ML-DSA-65 (FIPS 204) and SLH-DSA-SHA2-128s (FIPS 205).
+A signature of either type carries its full public key; the key id is returned only if the signature verifies.
+The key id, which authorities hold, is the SHA-256 of the encoded key for ML-DSA-65 and the 32-byte key itself
+for SLH-DSA-SHA2-128s.
+*/
+            {builtin_protocol_feature_t::webauthn_key}
+         } )
+         (  builtin_protocol_feature_t::pq_fndsa_prestandard, builtin_protocol_feature_spec{
+            "PQ_FNDSA_PRESTANDARD",
+            fc::variant("c956319e7095e87ad9b9c8ae858590c8f9778da5c1cdb3484b420dc001e68866").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: PQ_FNDSA_PRESTANDARD
+Depends on: PQ_KEYS
+
+Enables usage of FN-DSA-512 and FN-DSA-1024 (Falcon) keys and signatures as implemented by c-fn-dsa
+commit 1b858880dcac091b5e5f84f0e4d8617c35ba1392.
+FIPS 206 is not final: these key types stay as defined here, and a final FIPS 206 that differs needs new key types.
+A signature carries its full public key; the key id, which authorities hold, is the SHA-256 of the encoded key.
+*/
+            {builtin_protocol_feature_t::pq_keys}
+         } )
+         (  builtin_protocol_feature_t::pq_fndsa_verify, builtin_protocol_feature_spec{
+            "PQ_FNDSA_VERIFY",
+            fc::variant("d58526d4f6efca744a82ffbe226dbe56e5deabdeeca39f27c9a8226105b8f6e6").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: PQ_FNDSA_VERIFY
+Depends on: PQ_FNDSA_PRESTANDARD
+
+Adds the host function
+   int32_t fndsa_verify(const char* msg, uint32_t msg_len, const char* sig, uint32_t sig_len,
+                        const char* pk, uint32_t pk_len)
+which verifies an FN-DSA-512 or FN-DSA-1024 (Falcon) signature over msg with the c-fn-dsa code of
+PQ_FNDSA_PRESTANDARD: raw message, empty context. pk is the encoded public key (897 or 1793 bytes); sig is
+the raw signature (666 or 1280 bytes), or the SHA-256 of pk followed by the raw signature (698 or 1312 bytes),
+in which case that hash must match. Returns 1 if the signature is valid, 0 otherwise, including for any other
+size. A message longer than 65536 bytes aborts the transaction.
+*/
+            {builtin_protocol_feature_t::pq_fndsa_prestandard}
+         } )
+         (  builtin_protocol_feature_t::pq_block_signing_keys, builtin_protocol_feature_spec{
+            "PQ_BLOCK_SIGNING_KEYS",
+            fc::variant("e94a863634dbb7f88ac1f0b77c7b48ee89c14842b38cd5c5c07c339f34554e01").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: PQ_BLOCK_SIGNING_KEYS
+Depends on: PQ_KEYS
+
+Allows post-quantum keys in block signing authorities: a proposed producer schedule may hold any key type that
+is active (ML-DSA-65 and SLH-DSA-SHA2-128s, and FN-DSA-512 and FN-DSA-1024 once PQ_FNDSA_PRESTANDARD is active).
+Blocks are signed and checked as before; each post-quantum signature carries its full public key, and the key id
+it yields must be in the producer's block signing authority. Finalizer keys stay BLS.
+*/
+            {builtin_protocol_feature_t::pq_keys}
+         } )
+         (  builtin_protocol_feature_t::pq_finalizer_keys, builtin_protocol_feature_spec{
+            "PQ_FINALIZER_KEYS",
+            fc::variant("13ea03024cd0fa5679b0d3a9a8101064a102c225211a8de834ea500c51a68b48").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: PQ_FINALIZER_KEYS
+Depends on: PQ_KEYS
+
+Allows a finalizer policy to name a post-quantum key for each finalizer, next to its BLS key, through
+set_finalizers format 1: ML-DSA-65 (type 2), and FN-DSA-512 (type 0) and FN-DSA-1024 (type 1) once
+PQ_FNDSA_PRESTANDARD is active. Features that add key types may add finalizer key types. SLH-DSA-SHA2-128s is not a
+finalizer key type: one signature takes longer than the time between two blocks, so finality would stop. For a policy
+that names post-quantum keys, every vote and every quorum certificate carries one post-quantum signature per vote,
+over the same strong or weak digest as the BLS signature, under the context string SAVANNA_PQ_VOTE_V1; a quorum
+certificate is valid only if the BLS aggregate and every post-quantum signature verify. A BLS key keeps the same post-quantum key in the active, pending and proposed
+policies. Policies without post-quantum keys are unchanged.
+*/
+            {builtin_protocol_feature_t::pq_keys}
+         } )
+         (  builtin_protocol_feature_t::pq_mldsa44, builtin_protocol_feature_spec{
+            "PQ_MLDSA44",
+            fc::variant("1bdb721571c7d673f4b0f8c2f93777f6a65bf9a442f0d4830b1089a6ea3a4540").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: PQ_MLDSA44
+Depends on: PQ_FNDSA_PRESTANDARD
+
+Enables usage of ML-DSA-44 (FIPS 204) keys and signatures, as implemented by mldsa-native in the copy shipped
+with liboqs 0.17.0, through the FIPS 204 "pure" interface with an empty context string over the 32-byte digest.
+A signature carries its full public key; the key id, which authorities hold, is the SHA-256 of the 1312-byte
+encoded key. As for the other post-quantum key types, ML-DSA-44 keys may also be block signing keys once
+PQ_BLOCK_SIGNING_KEYS is active, and finalizer keys (type 4 in set_finalizers format 1) once PQ_FINALIZER_KEYS is
+active. The dependency keeps the key type numbering in order: ML-DSA-44 is key type 7, after FN-DSA-1024.
+*/
+            {builtin_protocol_feature_t::pq_fndsa_prestandard}
+         } )
+         (  builtin_protocol_feature_t::pq_mldsa87, builtin_protocol_feature_spec{
+            "PQ_MLDSA87",
+            fc::variant("4bce35ba5e92ccd7c90754b8a3c1ef84bfaaf0cb4445af01513308e1389d881c").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: PQ_MLDSA87
+Depends on: PQ_MLDSA44
+
+Enables usage of ML-DSA-87 (FIPS 204, security category 5) keys and signatures, as implemented by mldsa-native in the
+copy shipped with liboqs 0.17.0, through the FIPS 204 "pure" interface with an empty context string over the 32-byte
+digest. A signature carries its full public key; the key id, which authorities hold, is the SHA-256 of the 2592-byte
+encoded key. As for the other post-quantum key types, ML-DSA-87 keys may also be block signing keys once
+PQ_BLOCK_SIGNING_KEYS is active, and finalizer keys (type 5 in set_finalizers format 1) once PQ_FINALIZER_KEYS is
+active. The dependency keeps the key type numbering in order: ML-DSA-87 is key type 8, after ML-DSA-44.
+*/
+            {builtin_protocol_feature_t::pq_mldsa44}
+         } )
+         (  builtin_protocol_feature_t::pq_candidates, builtin_protocol_feature_spec{
+            "PQ_CANDIDATES",
+            fc::variant("a4a0fa45bda2404209436bf771c4eafc46b9a32a8495d51b4de0cf8610646420").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: PQ_CANDIDATES
+Depends on: PQ_MLDSA87
+
+FOR MEASUREMENT ONLY, NOT FOR A PUBLIC NETWORK. Enables two candidate post-quantum signature schemes that are
+not standards, as account keys (key types 9 and 10), block signing keys once PQ_BLOCK_SIGNING_KEYS is active,
+and finalizer keys (types 6 and 7 in set_finalizers format 1) once PQ_FINALIZER_KEYS is active: MAYO-1 and MAYO-2
+as implemented in liboqs 0.17.0. As for the other
+post-quantum key types, a signature carries its full public key and an authority holds the SHA-256 of that key.
+*/
+            {builtin_protocol_feature_t::pq_mldsa87}
+         } )
+         (  builtin_protocol_feature_t::disable_classic_keys_stage_1, builtin_protocol_feature_spec{
+            "DISABLE_CLASSIC_KEYS_STAGE_1",
+            fc::variant("cf7fb3ec50e1a8301874cad6fe473a13bc0fedf61184ae83fb28c012083ade7e").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: DISABLE_CLASSIC_KEYS_STAGE_1
+Depends on: PQ_KEYS
+
+First of two steps that retire classic keys: every key type that is not post-quantum (K1, R1, WebAuthn and any other
+elliptic-curve key). From now on newaccount and updateauth fail if the authority names a classic key. Permissions that
+already hold classic keys stay as they are, and their signatures are still accepted.
+*/
+            {builtin_protocol_feature_t::pq_keys}
+         } )
+         (  builtin_protocol_feature_t::disable_classic_keys_stage_2, builtin_protocol_feature_spec{
+            "DISABLE_CLASSIC_KEYS_STAGE_2",
+            fc::variant("4dadbc462442bf92f20bb119d42b044a381dad4ea97241a24e04f98a78c2008b").as<digest_type>(),
+            // SHA256 hash of the raw message below within the comment delimiters (exclude newline after /*) (do not modify message below).
+/*
+Builtin protocol feature: DISABLE_CLASSIC_KEYS_STAGE_2
+Depends on: DISABLE_CLASSIC_KEYS_STAGE_1, PQ_BLOCK_SIGNING_KEYS and PQ_FINALIZER_KEYS
+
+Second of two steps that retire classic keys. A transaction with a signature of a classic key type is invalid, and a
+classic key no longer counts in check_transaction_authorization and check_permission_authorization. A proposed
+producer schedule with a classic block signing key, and a finalizer policy without post-quantum keys, are refused.
+Accounts that hold classic keys only can do nothing until a privileged contract gives them a post-quantum key.
+Signatures that contracts check themselves (recover_key, assert_recover_key) are not affected.
+The feature can be pre-activated only if the chain can go on without classic keys: Savanna is active; every producer
+schedule that is active, pending or proposed has post-quantum block signing keys only; every finalizer policy that is
+active, pending or proposed names post-quantum keys; and eosio@active can be satisfied with post-quantum keys alone.
+The rules for producer schedules and finalizer policies apply from the pre-activation on.
+*/
+            {builtin_protocol_feature_t::disable_classic_keys_stage_1, builtin_protocol_feature_t::pq_block_signing_keys, builtin_protocol_feature_t::pq_finalizer_keys}
+         } )
    ;
 
 

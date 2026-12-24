@@ -19,6 +19,11 @@ namespace fc { namespace crypto {
          // public key (32) ‖ R (32) ‖ s (32): add up least significant digits of R and s
          return *(size_t*)&sig._data.data[64-sizeof(size_t)] + *(size_t*)&sig._data.data[96-sizeof(size_t)];
       }
+
+      template<typename Alg>
+      size_t operator()(const pq::signature<Alg>& sig) const {
+         return sig.get_hash();
+      }
    };
 
    static signature::storage_type sig_parse_base58(const std::string& base58str)

@@ -412,6 +412,57 @@ void my_finalizers_t::set_keys(const std::map<std::string, std::string>& finaliz
 }
 
 
+// ----------------------------------------------------------------------------------------
+void my_finalizers_t::set_pq_keys(const std::multimap<std::string, std::string>& finalizer_pq_keys) {
+   std::lock_guard g(mtx);
+   pq_keys.clear();
+   for (const auto& [bls_pub_str, pq_priv_str] : finalizer_pq_keys) {
+      bls_public_key bls_pub{bls_pub_str};
+      EOS_ASSERT(finalizers.contains(bls_pub), misc_exception,
+                 "post-quantum finalizer key given for BLS key ${k}, which is not a finalizer key of this node", ("k", bls_pub_str));
+      pq_fin_private_key priv{pq_priv_str};
+      pq_keys[bls_pub].emplace_back(priv.get_public_key(), priv);
+   }
+}
+
+void my_finalizers_t::add_pq_signature(vote_message& vote, const block_state_ptr& bsp,
+                                       const finalizer_authority_ptr& active_auth,
+                                       const finalizer_authority_ptr& pending_auth) const {
+   // the post-quantum key the policy names for this finalizer; set_finalizers keeps it the same in the active and
+   // pending policies, so one signature serves both
+   auto key_in = [](const finalizer_authority_ptr& auth, const finalizer_policy_ptr& policy) -> const pq_fin_public_key* {
+      if (!auth || !policy || !policy->requires_pq())
+         return nullptr;
+      const auto index = static_cast<size_t>(auth.get() - policy->finalizers.data());
+      assert(index < policy->pq_keys.size());
+      return &policy->pq_keys[index];
+   };
+   const pq_fin_public_key* needed = key_in(active_auth, bsp->active_finalizer_policy);
+   if (!needed && bsp->pending_finalizer_policy)
+      needed = key_in(pending_auth, bsp->pending_finalizer_policy->second);
+   if (!needed)
+      return;
+
+   auto it = pq_keys.find(vote.finalizer_key);
+   if (it != pq_keys.end()) {
+      for (const auto& [pub, priv] : it->second) {
+         if (pub == *needed) {
+            try {
+               if (vote.strong) {
+                  vote.pq_sig = priv.sign(bsp->strong_digest.to_uint8_span());
+               } else {
+                  const auto weak = create_weak_digest(bsp->strong_digest);
+                  vote.pq_sig = priv.sign(std::span<const uint8_t>{weak});
+               }
+               return;
+            } FC_LOG_AND_DROP()
+         }
+      }
+   }
+   fc_wlog(vote_logger, "finalizer ${k}.. has no post-quantum key matching the policy; its vote on block ${bn} will not count",
+           ("k", vote.finalizer_key.to_string().substr(8,16))("bn", bsp->block_num()));
+}
+
 // --------------------------------------------------------------------------------------------
 // Can be called either:
 //   - when transitioning to IF (before any votes are to be sent)

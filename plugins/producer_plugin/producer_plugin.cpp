@@ -11,6 +11,7 @@
 #include <eosio/chain/thread_utils.hpp>
 #include <eosio/chain/unapplied_transaction_queue.hpp>
 #include <eosio/chain/fork_database.hpp>
+#include <eosio/chain/pq_finalizer_key.hpp>
 #include <eosio/chain/platform_timer.hpp>
 #include <eosio/resource_monitor_plugin/resource_monitor_plugin.hpp>
 
@@ -453,6 +454,7 @@ struct implicit_production_pause_vote_tracker {
       case vote_result_t::invalid_signature:
       case vote_result_t::max_exceeded:
       case vote_result_t::unknown_block:
+      case vote_result_t::missing_pq_signature:
          return;
       default:
          assert(false); // should never happen
@@ -709,6 +711,7 @@ public:
    using signature_provider_type = signature_provider_plugin::signature_provider_type;
    std::map<chain::public_key_type, signature_provider_type> _signature_providers;
    chain::bls_pub_priv_key_map_t                     _finalizer_keys; // public, private
+   std::multimap<std::string, std::string>           _finalizer_pq_keys; // BLS public, post-quantum private (PQ_FINALIZER_KEYS)
    std::set<chain::account_name>                     _producers;
    chain::db_read_mode                               _db_read_mode = db_read_mode::HEAD;
    block_timing_util::producer_watermarks            _producer_watermarks;
@@ -1329,6 +1332,10 @@ void producer_plugin::set_program_options(
                {default_priv_key.get_public_key().to_string({}) + "=KEY:" + default_priv_key.to_string({})},
                 default_priv_key.get_public_key().to_string({}) + "=KEY:" + default_priv_key.to_string({})),
                app().get_plugin<signature_provider_plugin>().signature_provider_help_text())
+         ("finalizer-pq-key", boost::program_options::value<vector<string>>()->composing()->multitoken(),
+          "Post-quantum key of a finalizer of this node (PQ_FINALIZER_KEYS), as <BLS public key>=KEY:<private key>, "
+          "where the private key is PVT_FNDSA512_..., PVT_FNDSA1024_..., PVT_MLDSA65_..., PVT_MLDSA44_... or PVT_MLDSA87_...; "
+          "the BLS key must also be given by a signature-provider. May be given several times.")
          ("greylist-account", boost::program_options::value<vector<string>>()->composing()->multitoken(),
           "account that can not access to extended CPU/NET virtual resources")
          ("greylist-limit", boost::program_options::value<uint32_t>()->default_value(1000),
@@ -1408,7 +1415,9 @@ void producer_plugin_impl::plugin_initialize(const boost::program_options::varia
             const auto v = app().get_plugin<signature_provider_plugin>().signature_provider_for_specification(key_spec_pair);
             if (v) {
                const auto& [pubkey, provider] = *v;
-               EOS_ASSERT( is_block_signing_key_type(pubkey.which()), plugin_config_exception,
+               // EM and ED keys never sign blocks. A post-quantum key may: it is used once PQ_BLOCK_SIGNING_KEYS is
+               // active and a producer schedule holds it (set_proposed_producers checks that).
+               EOS_ASSERT( !is_wallet_key_type(pubkey.which()), plugin_config_exception,
                            "${k} is an EM or ED key: these keys sign transactions only, not blocks", ("k", pubkey) );
                _signature_providers[pubkey] = provider;
             }
@@ -1427,6 +1436,25 @@ void producer_plugin_impl::plugin_initialize(const boost::program_options::varia
             elog("Malformed signature provider: \"${val}\", ignoring!", ("val", key_spec_pair));
             throw;
          }
+      }
+   }
+
+   if (options.count("finalizer-pq-key")) {
+      for (const auto& spec : options["finalizer-pq-key"].as<std::vector<std::string>>()) {
+         const auto eq = spec.find("=KEY:");
+         EOS_ASSERT(eq != std::string::npos, plugin_config_exception,
+                    "finalizer-pq-key must be <BLS public key>=KEY:<post-quantum private key>");
+         std::string bls_pub = spec.substr(0, eq);
+         std::string pq_priv = spec.substr(eq + 5);
+         EOS_ASSERT(_finalizer_keys.contains(bls_pub), plugin_config_exception,
+                    "finalizer-pq-key given for ${k}, which no signature-provider names", ("k", bls_pub));
+         try {
+            (void)chain::pq_fin_private_key{pq_priv}; // check it now, without logging the key
+         } catch (const fc::exception&) {
+            EOS_THROW(plugin_config_exception, "finalizer-pq-key for ${k} is not a post-quantum private key of a supported type",
+                      ("k", bls_pub));
+         }
+         _finalizer_pq_keys.emplace(std::move(bls_pub), std::move(pq_priv));
       }
    }
 
@@ -1634,6 +1662,7 @@ void producer_plugin_impl::plugin_startup() {
                  "node cannot have any producer-name configured because no block production is possible with no [api|p2p]-accepted-transactions");
 
       chain.set_node_finalizer_keys(_finalizer_keys);
+      chain.set_node_finalizer_pq_keys(_finalizer_pq_keys);
 
       _accepted_block_connection.emplace(chain.accepted_block().connect([this](const block_signal_params& t) {
          const auto& [ block, id ] = t;
@@ -1942,7 +1971,11 @@ fc::variants producer_plugin::get_supported_protocol_features(const get_supporte
          }
       }
 
-      res.first->second = true;
+      // The recursive calls above insert into the flat_map, which shifts the entries after each insertion point, so
+      // res.first may now point at another feature: look the entry up again. Writing through res.first left this
+      // feature marked unvisited-and-failed, and a feature depending on it was then left out of the result
+      // (PQ_BLOCK_SIGNING_KEYS, through PQ_KEYS, with the digests of this branch).
+      visited_protocol_features[pf.feature_digest] = true;
       results.emplace_back(pf.to_variant(true));
       return true;
    };

@@ -9,6 +9,7 @@
 #include "actions/bls.hpp"
 #include "actions/chain.hpp"
 #include "actions/generic.hpp"
+#include "actions/pq_finalizer.hpp"
 #include "actions/snapshot.hpp"
 
 #include <memory>
@@ -37,6 +38,10 @@ int main(int argc, char** argv) {
    // bls sc tree
    auto bls_subcommand = std::make_shared<bls_actions>();
    bls_subcommand->setup(app);
+
+   // pq-finalizer sc tree
+   auto pq_finalizer_subcommand = std::make_shared<pq_finalizer_actions>();
+   pq_finalizer_subcommand->setup(app);
 
    // snapshot sc tree
    auto snapshot_subcommand = std::make_shared<snapshot_actions>();

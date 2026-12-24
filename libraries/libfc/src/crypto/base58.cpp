@@ -501,51 +501,59 @@ inline bool operator>(const CBigNum& a, const CBigNum& b)  { return (BN_cmp(a.to
 
 static const char* pszBase58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 
-// Encode a byte sequence as a base58-encoded string
+// Encode a byte sequence as a base58-encoded string.
+// Word-at-a-time version of the original bignum algorithm, same output: the input is taken 4 bytes at
+// a time into limbs of base 58^5. The bignum version divided the whole number by 58 once per output
+// digit, which took over 100 ms for the 5-8 KB post-quantum signatures.
 inline std::string EncodeBase58(const unsigned char* pbegin, const unsigned char* pend, const fc::yield_function_t& yield)
 {
-    CAutoBN_CTX pctx;
-    CBigNum bn58 = 58;
-    CBigNum bn0 = 0;
+    constexpr uint64_t limb_base = 58ull * 58 * 58 * 58 * 58;   // 656356768 < 2^30
 
-    // Convert big endian data to little endian
-    // Extra zero at the end make sure bignum will interpret as a positive number
-    std::vector<unsigned char> vchTmp(pend-pbegin+1, 0);
-    yield();
-    reverse_copy(pbegin, pend, vchTmp.begin());
-    yield();
+    size_t zeros = 0;
+    while (pbegin + zeros < pend && pbegin[zeros] == 0)
+        ++zeros;
+    const unsigned char* p   = pbegin + zeros;
+    const size_t         len = pend - p;
 
-    // Convert little endian data to bignum
-    CBigNum bn;
-    bn.setvch(vchTmp);
-
-    // Convert bignum to std::string
-    std::string str;
-    // Expected size increase from base58 conversion is approximately 137%
-    // use 138% to be safe
-    str.reserve((pend - pbegin) * 138 / 100 + 1);
-    CBigNum dv;
-    CBigNum rem;
-    while (bn > bn0)
-    {
-        yield();
-        if (!BN_div(dv.to_bignum(), rem.to_bignum(), bn.to_bignum(), bn58.to_bignum(), pctx))
-            throw bignum_error("EncodeBase58 : BN_div failed");
-        bn = dv;
-        unsigned int c = rem.getulong();
-        str += pszBase58[c];
+    std::vector<uint32_t> limbs;   // little endian, base 58^5
+    limbs.reserve(len * 138 / 100 / 5 + 2);
+    size_t chunk = len % 4 ? len % 4 : 4;
+    for (size_t i = 0, n = 0; i < len; i += chunk, chunk = 4, ++n) {
+        if (n % 256 == 0)
+            yield();
+        uint64_t carry = 0;
+        for (size_t j = 0; j < chunk; ++j)
+            carry = (carry << 8) | p[i + j];
+        const uint64_t mul = 1ull << (8 * chunk);
+        for (auto& l : limbs) {
+            const uint64_t t = uint64_t(l) * mul + carry;
+            l     = uint32_t(t % limb_base);
+            carry = t / limb_base;
+        }
+        while (carry) {
+            limbs.push_back(uint32_t(carry % limb_base));
+            carry /= limb_base;
+        }
     }
-
-    // Leading zeroes encoded as base58 zeros
-    for (const unsigned char* p = pbegin; p < pend && *p == 0; p++)
-        str += pszBase58[0];
-
-    yield();
-    // Convert little endian std::string to big endian
-    reverse(str.begin(), str.end());
-//    slog( "Encode '%s'", str.c_str() );
     yield();
 
+    std::string str;
+    str.reserve(zeros + limbs.size() * 5);
+    str.append(zeros, pszBase58[0]);
+    for (size_t i = limbs.size(); i-- > 0;) {
+        char     digits[5];
+        uint32_t v = limbs[i];
+        for (int k = 4; k >= 0; --k) {
+            digits[k] = pszBase58[v % 58];
+            v /= 58;
+        }
+        int start = 0;
+        if (i == limbs.size() - 1)          // most significant limb: no leading zero digits
+            while (start < 4 && digits[start] == pszBase58[0])
+                ++start;
+        str.append(digits + start, digits + 5);
+    }
+    yield();
     return str;
 }
 
@@ -557,51 +565,67 @@ inline std::string EncodeBase58(const std::vector<unsigned char>& vch, const fc:
 
 // Decode a base58-encoded string psz into byte vector vchRet
 // returns true if decoding is succesful
+// Word-at-a-time version of the original bignum algorithm with the same results: leading whitespace
+// is skipped, trailing whitespace is allowed, any other character outside the alphabet fails.
 inline bool DecodeBase58(const char* psz, std::vector<unsigned char>& vchRet)
 {
-    CAutoBN_CTX pctx;
     vchRet.clear();
-    CBigNum bn58 = 58;
-    CBigNum bn = 0;
-    CBigNum bnChar;
-    while (isspace(*psz))
+    while (isspace(static_cast<unsigned char>(*psz)))
         psz++;
 
-    // Convert big endian string to bignum
-    for (const char* p = psz; *p; p++)
+    std::vector<uint8_t> digits;
+    const char* p = psz;
+    for (; *p; p++)
     {
         const char* p1 = strchr(pszBase58, *p);
         if (p1 == NULL)
         {
-            while (isspace(*p))
+            while (isspace(static_cast<unsigned char>(*p)))
                 p++;
-            if (*p != '\0') {
-                //slog( "%s  '%c'", pszBase58,*p );
+            if (*p != '\0')
                 return false;
-            }
             break;
         }
-        bnChar.setulong(p1 - pszBase58);
-        if (!BN_mul(bn.to_bignum(), bn.to_bignum(), bn58.to_bignum(), pctx))
-            throw bignum_error("DecodeBase58 : BN_mul failed");
-        bn += bnChar;
+        digits.push_back(uint8_t(p1 - pszBase58));
     }
 
-    // Get bignum as little endian data
-    std::vector<unsigned char> vchTmp = bn.getvch();
+    size_t zeros = 0;
+    while (zeros < digits.size() && digits[zeros] == 0)
+        ++zeros;
 
-    // Trim off sign byte if present
-    if (vchTmp.size() >= 2 && vchTmp.end()[-1] == 0 && vchTmp.end()[-2] >= 0x80)
-        vchTmp.erase(vchTmp.end()-1);
+    std::vector<uint32_t> words;   // little endian, base 2^32
+    words.reserve((digits.size() - zeros) * 733 / 1000 / 4 + 2);
+    const size_t len = digits.size() - zeros;
+    size_t chunk = len % 5 ? len % 5 : 5;
+    for (size_t i = zeros; i < digits.size(); i += chunk, chunk = 5) {
+        uint64_t carry = 0, mul = 1;
+        for (size_t j = 0; j < chunk; ++j) {
+            carry = carry * 58 + digits[i + j];
+            mul  *= 58;
+        }
+        for (auto& w : words) {
+            const uint64_t t = uint64_t(w) * mul + carry;
+            w     = uint32_t(t);
+            carry = t >> 32;
+        }
+        while (carry) {
+            words.push_back(uint32_t(carry));
+            carry >>= 32;
+        }
+    }
 
-    // Restore leading zeros
-    int nLeadingZeros = 0;
-    for (const char* p = psz; *p == pszBase58[0]; p++)
-        nLeadingZeros++;
-    vchRet.assign(nLeadingZeros + vchTmp.size(), 0);
+    std::vector<unsigned char> bytes;   // big endian, no leading zero bytes
+    bytes.reserve(words.size() * 4);
+    for (size_t i = words.size(); i-- > 0;)
+        for (int k = 3; k >= 0; --k) {
+            const unsigned char c = (words[i] >> (8 * k)) & 0xff;
+            if (bytes.empty() && c == 0)
+                continue;
+            bytes.push_back(c);
+        }
 
-    // Convert little endian data to big endian
-    reverse_copy(vchTmp.begin(), vchTmp.end(), vchRet.end() - vchTmp.size());
+    vchRet.assign(zeros, 0);
+    vchRet.insert(vchRet.end(), bytes.begin(), bytes.end());
     return true;
 }
 

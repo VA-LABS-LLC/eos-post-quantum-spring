@@ -5,6 +5,7 @@
 #include <fc/crypto/elliptic_webauthn.hpp>
 #include <fc/crypto/elliptic_em.hpp>
 #include <fc/crypto/elliptic_ed.hpp>
+#include <fc/crypto/elliptic_pq.hpp>
 #include <fc/reflect/reflect.hpp>
 #include <fc/reflect/variant.hpp>
 
@@ -16,16 +17,32 @@ namespace fc { namespace crypto {
          "R1",
          "WA",
          "EM", // alcor-chain
-         "ED"  // alcor-chain
+         "ED", // alcor-chain
+         "MLDSA65",
+         "SLHDSA128S",
+         "FNDSA512",
+         "FNDSA1024",
+         "MLDSA44",
+         "MLDSA87",
+         "MAYO1",
+         "MAYO2"
       };
    };
 
    class signature
    {
       public:
-         // 0 K1, 1 R1, 2 WA, 3 EM (alcor-chain, r ‖ s ‖ v), 4 ED (alcor-chain, public key ‖ signature)
+         // 0 K1, 1 R1, 2 WA, 3 EM (alcor-chain, r ‖ s ‖ v), 4 ED (alcor-chain, public key ‖ signature),
+         // 5 ML-DSA-65, 6 SLH-DSA-SHA2-128s, 7 FN-DSA-512, 8 FN-DSA-1024 (post-quantum: public key ‖ signature)
          using storage_type = std::variant<ecc::signature_shim, r1::signature_shim, webauthn::signature,
-                                           em::signature_shim, ed::signature_shim>;
+                                           em::signature_shim, ed::signature_shim,
+                                           pq::mldsa65_signature, pq::slhdsa128s_signature,
+                                           pq::fndsa512_signature, pq::fndsa1024_signature,
+                                           pq::mldsa44_signature, pq::mldsa87_signature,
+                                           pq::mayo1_signature, pq::mayo2_signature>;
+         // the post-quantum alternatives must not make the variant larger than WebAuthn already does
+         static_assert(sizeof(pq::mldsa65_signature) <= sizeof(webauthn::signature));
+         static_assert(sizeof(pq::slhdsa128s_signature) <= sizeof(webauthn::signature));
 
          signature() = default;
          signature( signature&& ) = default;

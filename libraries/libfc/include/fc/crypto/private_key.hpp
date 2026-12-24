@@ -14,15 +14,27 @@ namespace fc { namespace crypto {
          "K1",
          "R1",
          "EM", // alcor-chain
-         "ED"  // alcor-chain
+         "ED", // alcor-chain
+         "MLDSA65",
+         "SLHDSA128S",
+         "FNDSA512",
+         "FNDSA1024",
+         "MLDSA44",
+         "MLDSA87",
+         "MAYO1",
+         "MAYO2"
       };
    };
 
    class private_key
    {
       public:
-         // 0 K1, 1 R1, 2 EM (alcor-chain), 3 ED (alcor-chain)
-         using storage_type = std::variant<ecc::private_key_shim, r1::private_key_shim, em::private_key_shim, ed::private_key_shim>;
+         // 0 K1, 1 R1, 2 EM (alcor-chain), 3 ED (alcor-chain), 4 ML-DSA-65, 5 SLH-DSA-SHA2-128s, 6 FN-DSA-512, 7 FN-DSA-1024
+         using storage_type = std::variant<ecc::private_key_shim, r1::private_key_shim, em::private_key_shim, ed::private_key_shim,
+                                           pq::mldsa65_private_key, pq::slhdsa128s_private_key,
+                                           pq::fndsa512_private_key, pq::fndsa1024_private_key,
+                                           pq::mldsa44_private_key, pq::mldsa87_private_key,
+                                           pq::mayo1_private_key, pq::mayo2_private_key>;
 
          private_key() = default;
          private_key( private_key&& ) = default;

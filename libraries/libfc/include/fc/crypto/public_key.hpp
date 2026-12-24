@@ -4,6 +4,7 @@
 #include <fc/crypto/elliptic_webauthn.hpp>
 #include <fc/crypto/elliptic_em.hpp>
 #include <fc/crypto/elliptic_ed.hpp>
+#include <fc/crypto/elliptic_pq.hpp>
 #include <fc/crypto/signature.hpp>
 #include <fc/reflect/reflect.hpp>
 #include <fc/reflect/variant.hpp>
@@ -18,16 +19,33 @@ namespace fc { namespace crypto {
          "R1",
          "WA",
          "EM", // alcor-chain
-         "ED"  // alcor-chain
+         "ED", // alcor-chain
+         "MLDSA65",
+         "SLHDSA128S",
+         "FNDSA512",
+         "FNDSA1024",
+         "MLDSA44",
+         "MLDSA87",
+         "MAYO1",
+         "MAYO2"
       };
    };
 
    class public_key
    {
       public:
-         // 0 K1, 1 R1, 2 WA, 3 EM (alcor-chain, secp256k1 / MetaMask), 4 ED (alcor-chain, ed25519 / Solana)
+         // 0 K1, 1 R1, 2 WA, 3 EM (alcor-chain, secp256k1 / MetaMask), 4 ED (alcor-chain, ed25519 / Solana),
+         // 5 ML-DSA-65, 6 SLH-DSA-SHA2-128s (PQ_KEYS), 7 FN-DSA-512, 8 FN-DSA-1024 (PQ_FNDSA_PRESTANDARD).
+         // On AntelopeIO Spring the post-quantum types are 3 to 6; here EM and ED already hold 3 and 4.
          using storage_type = std::variant<ecc::public_key_shim, r1::public_key_shim, webauthn::public_key,
-                                           em::public_key_shim, ed::public_key_shim>;
+                                           em::public_key_shim, ed::public_key_shim,
+                                           pq::mldsa65_public_key, pq::slhdsa128s_public_key,
+                                           pq::fndsa512_public_key, pq::fndsa1024_public_key,
+                                           pq::mldsa44_public_key, pq::mldsa87_public_key,
+                                           pq::mayo1_public_key, pq::mayo2_public_key>;
+         // the post-quantum alternatives must not make the variant larger than WebAuthn already does
+         static_assert(sizeof(pq::mldsa65_public_key) <= sizeof(webauthn::public_key));
+         static_assert(sizeof(pq::slhdsa128s_public_key) <= sizeof(webauthn::public_key));
 
          public_key() = default;
          public_key( public_key&& ) = default;
